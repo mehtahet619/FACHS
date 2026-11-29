@@ -161,6 +161,9 @@ services:
         source: /privacy
         destination: /privacy.html
       - type: rewrite
+        source: /workout-planner
+        destination: /workout-planner.html
+      - type: rewrite
         source: /404
         destination: /404.html
       - type: rewrite
