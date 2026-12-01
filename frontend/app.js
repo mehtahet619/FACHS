@@ -2105,6 +2105,10 @@ function workoutGoalCardMarkup(goal, daysPerWeek) {
 }
 
 function startWorkoutCountdown(workout) {
+  if (workoutCountdownInterval) {
+    clearInterval(workoutCountdownInterval);
+    workoutCountdownInterval = null;
+  }
   if (!workout || workout.status === "completed" || !workoutGymCheckedIn) return;
   const timer = $("workout-countdown");
   if (!timer) return;
