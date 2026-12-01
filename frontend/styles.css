@@ -3525,3 +3525,27 @@ html[data-theme="dark"] .hourly-active-inner {
   .hourly-active-metric { padding: 22px 14px; }
   .hourly-active-disclosure { padding: 0 8px; text-align: left; }
 }
+
+/* Goal-aware cardio guidance and workout countdown */
+.workout-countdown-panel {
+  display:flex; align-items:center; justify-content:space-between; gap:16px;
+  padding:16px 20px; margin:0 0 14px; border:1px solid var(--border);
+  border-radius:18px; background:var(--card);
+}
+.workout-countdown-panel span { color:var(--muted); font-size:.75rem; font-weight:800; letter-spacing:.12em; }
+.workout-countdown-panel strong { font-size:clamp(1.7rem,5vw,2.35rem); font-variant-numeric:tabular-nums; letter-spacing:.04em; }
+.workout-cardio-guidance { margin:0 0 14px; }
+.workout-cardio-guidance p { margin:.55rem 0 0; line-height:1.55; }
+.workout-time-up-modal:not([hidden]) {
+  position:fixed; inset:0; z-index:10000; display:grid; place-items:center;
+  padding:20px; background:rgba(0,0,0,.68);
+}
+.workout-time-up-dialog {
+  width:min(100%,440px); padding:24px; border:1px solid var(--border);
+  border-radius:20px; background:var(--card); color:var(--ink);
+  box-shadow:0 24px 80px rgba(0,0,0,.32);
+}
+.workout-time-up-dialog h2 { margin:0 0 10px; }
+.workout-time-up-dialog p { color:var(--muted); }
+.workout-time-up-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:20px; }
+.workout-time-up-actions .btn { flex:1 1 150px; }
