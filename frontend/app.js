@@ -1383,11 +1383,13 @@ async function loadWorkout() {
   const el = $("workout-content");
   el.innerHTML = `<div class="empty-state">Loading…</div>`;
   try {
-    const [plan, historyResponse, gymStatus] = await Promise.all([
+    const [plan, historyResponse, gymStatus, loadedProfile] = await Promise.all([
       Api.get("/workouts/plan"),
       Api.get("/workouts/history"),
       Api.get("/gym/today"),
+      Api.get("/user/profile").catch(() => null),
     ]);
+    if (loadedProfile) profileSnapshot = { ...loadedProfile };
     workoutGymCheckedIn = gymStatus?.checkedIn === true;
     const workoutHistory = Array.isArray(historyResponse)
       ? historyResponse
@@ -2080,6 +2082,67 @@ function getPendingWorkoutSets(workoutId, workoutExerciseId) {
   return pendingWorkoutSets.get(workoutId)?.get(workoutExerciseId) || [];
 }
 
+let workoutCountdownInterval = null;
+const workoutCountdownDeadlines = new Map();
+const workoutCountdownPromptsShown = new Set();
+
+function workoutGoalCardMarkup(goal, daysPerWeek) {
+  const plans = {
+    fat_loss: { title: "Cardio for weight loss", frequency: "3–5 sessions per week", duration: "20–40 minutes", detail: "Use brisk walking, cycling or another manageable activity to increase weekly calorie expenditure. Keep strength training in your plan to preserve muscle." },
+    muscle_gain: { title: "Cardio while building muscle", frequency: "2–3 sessions per week", duration: "15–25 minutes", detail: "Keep cardio moderate so it supports heart health without making it harder to recover or maintain your calorie surplus." },
+    body_recomposition: { title: "Cardio for body recomposition", frequency: "2–3 sessions per week", duration: "20–30 minutes", detail: "Alternate moderate cardio days with strength-training days where practical. Keep resistance training as the priority and leave recovery days in your week." },
+    strength: { title: "Cardio for strength training", frequency: "2–3 sessions per week", duration: "15–25 minutes", detail: "Choose easy-to-moderate walking or cycling, preferably away from your hardest lifting sessions, so cardio does not interfere with strength work." },
+    general_fitness: { title: "Cardio for general fitness", frequency: "3–4 sessions per week", duration: "20–30 minutes", detail: "Mix brisk walking, cycling or swimming with your strength sessions and build up gradually." },
+    endurance: { title: "Cardio for endurance", frequency: "3–5 sessions per week", duration: "20–40 minutes", detail: "Build duration and intensity progressively, and vary easier sessions with harder sessions to allow recovery." },
+  };
+  const guidance = plans[goal];
+  if (!guidance) return "";
+  const schedule = goal === "body_recomposition"
+    ? "Example: strength on Monday, Wednesday and Friday; easy cardio on Tuesday and Saturday; rest or gentle movement on the other days. Adjust this to your chosen workout split."
+    : "Fit cardio around your strength sessions and recovery; it does not need to be done every day.";
+  const days = Number(daysPerWeek);
+  return `<section class="card workout-cardio-guidance"><div class="card-label">${guidance.title}</div><p class="card-sub"><strong>${guidance.frequency}</strong> · ${guidance.duration} each</p><p>${guidance.detail}</p><p class="card-sub">${schedule}${Number.isFinite(days) && days > 0 ? ` Your profile currently has ${days} training days per week.` : ""}</p></section>`;
+}
+
+function startWorkoutCountdown(workout) {
+  if (!workout || workout.status === "completed" || !workoutGymCheckedIn) return;
+  const timer = $("workout-countdown");
+  if (!timer) return;
+  const key = `fachs-workout-deadline-${workout.id}`;
+  let deadline = workoutCountdownDeadlines.get(workout.id);
+  try {
+    const saved = Number(localStorage.getItem(key));
+    if (Number.isFinite(saved) && saved > 0) deadline = saved;
+  } catch {}
+  if (!deadline) {
+    deadline = Date.now() + Math.max(1, Number(workout.durationMin) || 60) * 60000;
+    workoutCountdownDeadlines.set(workout.id, deadline);
+    try { localStorage.setItem(key, String(deadline)); } catch {}
+  }
+  if (workoutCountdownInterval) clearInterval(workoutCountdownInterval);
+  const paint = () => {
+    const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
+    const seconds = String(remaining % 60).padStart(2, "0");
+    timer.textContent = `${minutes}:${seconds}`;
+    timer.setAttribute("aria-label", `${minutes} minutes and ${seconds} seconds remaining`);
+    if (remaining === 0) {
+      clearInterval(workoutCountdownInterval);
+      workoutCountdownInterval = null;
+      if (!workoutCountdownPromptsShown.has(workout.id)) {
+        workoutCountdownPromptsShown.add(workout.id);
+        const modal = $("workout-time-up-modal");
+        if (modal) {
+          modal.hidden = false;
+          $("workout-time-up-yes")?.focus();
+        }
+      }
+    }
+  };
+  paint();
+  if (Date.now() < deadline) workoutCountdownInterval = window.setInterval(paint, 250);
+}
+
 function renderWorkout(workout, plan) {
   const exercises = Array.isArray(workout.exercises) ? workout.exercises : [];
   const el = $("workout-content");
@@ -2127,6 +2190,15 @@ function renderWorkout(workout, plan) {
     ? (exercise.equipmentRequired || []).join(", ") || exercise.equipmentName || "Gym equipment"
     : "Bodyweight");
   const canChangeDuration = !completedWorkout && loggedSets === 0 && Boolean(plan?.nextWorkout);
+  const cardioGuidance = workoutGoalCardMarkup(profileSnapshot?.primaryGoal, profileSnapshot?.daysPerWeek);
+  const workoutTimerPanel = !completedWorkout && workoutGymCheckedIn
+    ? `<section class="workout-countdown-panel" aria-live="polite"><span>TIME REMAINING</span><strong id="workout-countdown">--:--</strong></section>
+       <section class="workout-time-up-modal" id="workout-time-up-modal" role="dialog" aria-modal="true" aria-labelledby="workout-time-up-title" hidden>
+         <div class="workout-time-up-dialog"><h2 id="workout-time-up-title">Your planned workout time is over.</h2><p>Are you done with your workout?</p>
+           <div class="workout-time-up-actions"><button class="btn btn-primary" id="workout-time-up-yes" type="button">Yes, finish workout</button><button class="btn btn-outline" id="workout-time-up-no" type="button">No, continue</button></div>
+         </div>
+       </section>`
+    : "";
   const changeDurationPanel = canChangeDuration
     ? `<section class="card workout-duration-card">
         <div class="card-label">Change today's session length</div>
@@ -2236,6 +2308,8 @@ function renderWorkout(workout, plan) {
   }).join("");
 
   el.innerHTML = `
+    ${workoutTimerPanel}
+    ${cardioGuidance}
     ${planName ? `<div class="workout-plan-line"><span>YOUR PLAN</span><strong>${escapeWorkoutText(planName)}</strong>${plan?.nextWorkout?.label ? `<span>· ${escapeWorkoutText(plan.nextWorkout.label)}</span>` : ""}</div>` : ""}
     <section class="workout-session-card">
       <div class="workout-session-top"><span class="workout-eyebrow">TODAY'S SESSION</span><span>${completedWorkout ? "COMPLETE" : "IN PROGRESS"}</span></div>
@@ -2253,6 +2327,17 @@ function renderWorkout(workout, plan) {
     ${completedWorkout && plan ? renderActivePlanCard(plan) : ""}
     ${!completedWorkout && workoutGymCheckedIn ? `<div class="workout-finish-note">You can finish early. Sets you haven't logged won't be added to your training history.</div><button class="btn btn-primary" id="complete-workout-btn">Finish workout</button>` : ""}
   `;
+
+  startWorkoutCountdown(workout);
+  $("workout-time-up-no")?.addEventListener("click", () => {
+    const modal = $("workout-time-up-modal");
+    if (modal) modal.hidden = true;
+  });
+  $("workout-time-up-yes")?.addEventListener("click", () => {
+    const modal = $("workout-time-up-modal");
+    if (modal) modal.hidden = true;
+    $("complete-workout-btn")?.click();
+  });
 
   const changeDurationButton = $("change-workout-duration");
   if (changeDurationButton) {
@@ -2629,6 +2714,9 @@ function renderWorkout(workout, plan) {
           exerciseSets.map((set) => ({ workoutExerciseId, ...set }))
         );
         await Api.post(`/workouts/${workout.id}/complete`, { sets });
+        try { localStorage.removeItem(`fachs-workout-deadline-${workout.id}`); } catch {}
+        workoutCountdownDeadlines.delete(workout.id);
+        workoutCountdownPromptsShown.delete(workout.id);
         pendingWorkoutSets.delete(workout.id);
         await loadWorkout();
       } catch (error) {
