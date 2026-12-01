@@ -6,6 +6,8 @@ FACHS helps people plan workouts using the equipment they can actually access. I
 
 ## Main pages
 
+- [About FACHS](https://adaptive-fit-web.onrender.com/about-fachs): The product story, adaptive workout-planning approach, and core FACHS capabilities.
+
 - [FACHS homepage](https://adaptive-fit-web.onrender.com/): Overview of the product, equipment-aware workout planning, features, and how to get started.
 - [Help Center](https://adaptive-fit-web.onrender.com/help): Product guidance for workouts, equipment scanning, nutrition, gym discovery, and account access.
 - [Terms of Use](https://adaptive-fit-web.onrender.com/terms): Terms governing use of FACHS.
