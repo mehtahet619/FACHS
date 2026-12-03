@@ -2475,15 +2475,16 @@ function renderWorkout(workout, plan) {
       });
       workoutSets.set(active.exercise.workoutExerciseId, exerciseSets);
       pendingWorkoutSets.set(workout.id, workoutSets);
-      if (isTreadmillExercise(active.exercise)) {
-        startGoalAwareCardioTimer(getGoalAwareCardioMinutes(profileSnapshot || {}), "Treadmill");
-      }
+      const shouldStartTreadmillTimer = isTreadmillExercise(active.exercise);
       const updatedExercises = workout.exercises.map((exercise) => exercise.workoutExerciseId === active.exercise.workoutExerciseId
         ? { ...exercise, completedSets: [...(exercise.completedSets || []), ...exerciseSets.filter((set) =>
             !(exercise.completedSets || []).some((saved) => Number(saved.setNumber) === Number(set.setNumber))
           )] }
         : exercise);
       renderWorkout({ ...workout, exercises: updatedExercises }, plan);
+      if (shouldStartTreadmillTimer) {
+        startGoalAwareCardioTimer(getGoalAwareCardioMinutes(profileSnapshot || {}), "Treadmill");
+      }
     });
   }
 
