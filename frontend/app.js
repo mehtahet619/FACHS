@@ -2086,6 +2086,30 @@ let workoutCountdownInterval = null;
 const workoutCountdownDeadlines = new Map();
 const workoutCountdownPromptsShown = new Set();
 
+function getGoalAwareCardioMinutes(profile = profileSnapshot || {}) {
+  const goal = String(profile.primaryGoal || "general_fitness").toLowerCase();
+  const level = String(profile.fitnessLevel || "beginner").toLowerCase();
+  const baseMinutes = {
+    fat_loss: 20,
+    body_recomposition: 18,
+    endurance: 25,
+    general_fitness: 20,
+    muscle_gain: 12,
+    strength: 12,
+  }[goal] || 18;
+  const levelAdjustment = level === "beginner" ? -5 : level === "advanced" ? 5 : 0;
+  let minutes = Math.max(level === "beginner" ? 10 : 12, Math.min(30, baseMinutes + levelAdjustment));
+
+  // Short available sessions are treated as a time-constrained/busy day.
+  // Keep the cardio add-on proportional instead of overrunning the user's session.
+  const availableMinutes = Number(profile.sessionMinutes);
+  if (Number.isFinite(availableMinutes) && availableMinutes > 0) {
+    if (availableMinutes <= 30) minutes = Math.min(minutes, 10);
+    else if (availableMinutes <= 45) minutes = Math.min(minutes, 15);
+  }
+  return minutes;
+}
+
 function workoutGoalCardMarkup(goal, daysPerWeek) {
   const plans = {
     fat_loss: { title: "Cardio for weight loss", frequency: "3–5 sessions per week", duration: "20–40 minutes", detail: "Use brisk walking, cycling or another manageable activity to increase weekly calorie expenditure. Keep strength training in your plan to preserve muscle." },
@@ -2101,7 +2125,51 @@ function workoutGoalCardMarkup(goal, daysPerWeek) {
     ? "Example: strength on Monday, Wednesday and Friday; easy cardio on Tuesday and Saturday; rest or gentle movement on the other days. Adjust this to your chosen workout split."
     : "Fit cardio around your strength sessions and recovery; it does not need to be done every day.";
   const days = Number(daysPerWeek);
-  return `<section class="card workout-cardio-guidance"><div class="card-label">${guidance.title}</div><p class="card-sub"><strong>${guidance.frequency}</strong> · ${guidance.duration} each</p><p>${guidance.detail}</p><p class="card-sub">${schedule}${Number.isFinite(days) && days > 0 ? ` Your profile currently has ${days} training days per week.` : ""}</p></section>`;
+  const suggestedMinutes = getGoalAwareCardioMinutes(profileSnapshot || {});
+  return `<section class="card workout-cardio-guidance">
+    <div class="card-label">${guidance.title}</div>
+    <p class="card-sub"><strong>${guidance.frequency}</strong> · ${guidance.duration} each</p>
+    <p>${guidance.detail}</p>
+    <p class="card-sub">${schedule}${Number.isFinite(days) && days > 0 ? ` Your profile currently has ${days} training days per week.` : ""}</p>
+    <div class="workout-cardio-action">
+      <div><strong>Today's treadmill session</strong><p class="card-sub">Suggested: ${suggestedMinutes} minutes · adjusted for your goal, training level and available session time</p></div>
+      <button class="btn btn-outline" id="start-goal-cardio" type="button" data-minutes="${suggestedMinutes}">Start treadmill timer</button>
+      <div id="goal-cardio-timer" class="workout-cardio-timer" role="timer" aria-live="polite" hidden></div>
+    </div>
+  </section>`;
+}
+
+let goalCardioInterval = null;
+let goalCardioDeadline = 0;
+
+function startGoalAwareCardioTimer(minutes, label = "Treadmill") {
+  const duration = Math.max(5, Math.min(40, Number(minutes) || getGoalAwareCardioMinutes()));
+  goalCardioDeadline = Date.now() + duration * 60_000;
+  if (goalCardioInterval) clearInterval(goalCardioInterval);
+  const paint = () => {
+    const timer = $("goal-cardio-timer");
+    if (!timer) {
+      if (goalCardioInterval) clearInterval(goalCardioInterval);
+      goalCardioInterval = null;
+      return;
+    }
+    const remaining = Math.max(0, Math.ceil((goalCardioDeadline - Date.now()) / 1000));
+    const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
+    const ss = String(remaining % 60).padStart(2, "0");
+    timer.hidden = false;
+    timer.textContent = remaining > 0 ? `${label} · ${mm}:${ss} remaining` : `${label} session complete. Cool down at an easy pace.`;
+    if (remaining === 0) {
+      clearInterval(goalCardioInterval);
+      goalCardioInterval = null;
+    }
+  };
+  paint();
+  goalCardioInterval = window.setInterval(paint, 1000);
+}
+
+function isTreadmillExercise(exercise) {
+  const text = [exercise?.exerciseName, exercise?.machine, ...(exercise?.equipmentRequired || [])].join(" ").toLowerCase();
+  return /treadmill|running machine/.test(text);
 }
 
 function startWorkoutCountdown(workout) {
@@ -2379,6 +2447,13 @@ function renderWorkout(workout, plan) {
     });
   }
 
+  const startCardioButton = $("start-goal-cardio");
+  if (startCardioButton) {
+    startCardioButton.addEventListener("click", () => {
+      startGoalAwareCardioTimer(Number(startCardioButton.dataset.minutes), "Treadmill");
+    });
+  }
+
   const logSetButton = $("log-workout-set");
   if (logSetButton && active) {
     logSetButton.addEventListener("click", () => {
@@ -2400,6 +2475,9 @@ function renderWorkout(workout, plan) {
       });
       workoutSets.set(active.exercise.workoutExerciseId, exerciseSets);
       pendingWorkoutSets.set(workout.id, workoutSets);
+      if (isTreadmillExercise(active.exercise)) {
+        startGoalAwareCardioTimer(getGoalAwareCardioMinutes(profileSnapshot || {}), "Treadmill");
+      }
       const updatedExercises = workout.exercises.map((exercise) => exercise.workoutExerciseId === active.exercise.workoutExerciseId
         ? { ...exercise, completedSets: [...(exercise.completedSets || []), ...exerciseSets.filter((set) =>
             !(exercise.completedSets || []).some((saved) => Number(saved.setNumber) === Number(set.setNumber))
