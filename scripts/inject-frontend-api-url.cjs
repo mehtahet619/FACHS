@@ -49,3 +49,10 @@ for (const filename of siteFiles) {
 
 console.log(`Configured frontend API endpoint: ${new URL(apiBaseUrl).origin}`);
 console.log(`Configured canonical website origin: ${publicSiteOrigin}`);
+
+// Public hosted-payment URL only; never put payment API keys in frontend files.
+const sponsorConfig = {
+  paymentUrl: (process.env.SPONSOR_PAYMENT_URL || "").trim(),
+  contactEmail: (process.env.SPONSOR_CONTACT_EMAIL || "").trim(),
+};
+fs.writeFileSync(path.join(__dirname, "..", "frontend", "sponsor-config.js"), "window.FACHS_SPONSOR_CONFIG = " + JSON.stringify(sponsorConfig) + ";\n", "utf8");
