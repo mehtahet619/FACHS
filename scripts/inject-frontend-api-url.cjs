@@ -57,6 +57,22 @@ for (const filename of siteFiles) {
   fs.writeFileSync(filePath, siteSource.replaceAll("https://adaptive-fit-web.onrender.com", publicSiteOrigin), "utf8");
 }
 
+// Redirect legacy Render page URLs to the verified public origin, without
+// changing Render's host-independent rewrite rules or affecting local builds.
+// Insert after canonical URL substitution so the legacy host check stays intact.
+if (publicSiteOrigin === "https://fachs.fit") {
+  const legacyRedirect = '<script>if (location.hostname === "adaptive-fit-web.onrender.com") { location.replace("https://fachs.fit" + location.pathname + location.search + location.hash); }</script>';
+  const frontendDir = path.join(__dirname, "..", "frontend");
+  for (const filename of fs.readdirSync(frontendDir)) {
+    if (!filename.endsWith(".html")) continue;
+    const filePath = path.join(frontendDir, filename);
+    const html = fs.readFileSync(filePath, "utf8");
+    // Skip non-page HTML files such as search engine verification tokens.
+    if (!/<head\b[^>]*>/i.test(html) || html.includes(legacyRedirect)) continue;
+    fs.writeFileSync(filePath, html.replace(/<head\b[^>]*>/i, (head) => head + "\n" + legacyRedirect), "utf8");
+  }
+}
+
 console.log(`Configured frontend API endpoint: ${new URL(apiBaseUrl).origin}`);
 console.log(`Configured canonical website origin: ${publicSiteOrigin}`);
 
