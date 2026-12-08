@@ -20,6 +20,7 @@ import { gymRouter } from "./modules/gym/routes";
 import { growImpactRouter } from "./modules/grow-impact/routes";
 import { comparisonRouter, COMPARISON_BODY_LIMIT } from "./modules/comparison/routes";
 import { coachRouter } from "./modules/coach/routes";
+import { sponsorshipRouter } from "./modules/sponsorship/routes";
 import { logOtpRuntimeDiagnostics } from "./modules/auth/otpRuntimeDiagnostics";
 import { initializeEquipmentVisionProvider } from "./vision/equipmentVisionProvider";
 import { AuthedRequest, readIdentity, requireAuth } from "./common/auth";
@@ -215,6 +216,7 @@ app.get("/health/ready", async (_req, res) => {
   }
 });
 
+app.use("/api", sponsorshipRouter);
 app.use("/auth", authRouter);
 app.use("/api/auth", authRouter);
 app.use("/user", userRouter);
