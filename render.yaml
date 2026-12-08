@@ -36,7 +36,7 @@ services:
       - key: EMAIL_REQUIRE_MX
         value: "false"
       - key: FRONTEND_ORIGIN
-        value: https://adaptive-fit-web.onrender.com
+        value: https://fachs.fit,https://www.fachs.fit,https://adaptive-fit-web.onrender.com
       - key: RENDER_SERVICE_ID
         value: adaptive-fit-web
       - key: AI_PROVIDER
