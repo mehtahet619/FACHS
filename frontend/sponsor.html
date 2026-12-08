@@ -13,9 +13,11 @@
 :root{color-scheme:dark;--bg:#101512;--card:#18211b;--ink:#f1f7f2;--muted:#b0c0b4;--line:#35483b;--accent:#83e8a6;--button:#83e8a6;--buttonInk:#102218}
 :root[data-theme=light]{color-scheme:light;--bg:#f2f7f3;--card:#fff;--ink:#15251a;--muted:#526458;--line:#c8d8cc;--accent:#17643a;--button:#17643a;--buttonInk:#fff}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}a{color:var(--accent)}header,footer{max-width:920px;margin:auto;padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font-weight:800;letter-spacing:.08em}.brand img{width:40px;height:40px;border-radius:10px}main{max-width:760px;margin:36px auto 64px;padding:0 20px}.eyebrow{color:var(--accent);font-size:.8rem;letter-spacing:.14em;font-weight:800}h1{font-size:clamp(2.3rem,6vw,4rem);line-height:1.08;letter-spacing:-.05em;margin:12px 0}h2{font-size:1.35rem;margin:0 0 8px}p{color:var(--muted);margin:0 0 16px}.panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:clamp(20px,4vw,32px);margin-top:24px}.amounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0}.amounts span{border:1px solid var(--line);border-radius:10px;text-align:center;padding:12px 4px;font-weight:700}.cta{display:block;background:var(--button);color:var(--buttonInk);border-radius:12px;text-align:center;padding:14px 20px;text-decoration:none;font-weight:800}.cta[hidden], [hidden]{display:none!important}.small{font-size:.88rem;margin-top:12px}.status{padding:12px;border:1px solid var(--line);border-radius:10px}a:focus-visible{outline:3px solid var(--accent);outline-offset:4px}footer{border-top:1px solid var(--line);font-size:.88rem;color:var(--muted)}footer nav{display:flex;gap:16px;flex-wrap:wrap}
+.amounts button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;padding:12px 4px;cursor:pointer;font-weight:700}.amounts button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}button.cta{width:100%;border:0;cursor:pointer;font:inherit;font-weight:800}button:disabled{opacity:.55;cursor:not-allowed}button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:3px}#custom-amount{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;margin:8px 0 16px}.test-note{font-weight:700;color:var(--accent)}
 </style>
+<script src="/config.js" defer></script>
 <script src="/sponsor-config.js" defer></script>
-<script src="/sponsor.js" defer></script>
+<script src="/sponsor.js?v=standard-checkout-v1" defer></script>
 </head>
 <body>
 <header><a class="brand" href="/"><img src="/assets/site-logo.png" alt="">FACHS</a><a href="/">Back to FACHS</a></header>
@@ -26,11 +28,23 @@
 <section class="panel" aria-labelledby="individual-title">
 <h2 id="individual-title">Become a FACHS supporter</h2>
 <p>Make an optional, one-time contribution of any amount. No subscription, no locked features and no impact on your XP or rankings.</p>
-<p class="small">Suggested contributions (choose your amount on the payment page):</p>
-<div class="amounts" aria-label="Suggested amounts"><span>₹49</span><span>₹99</span><span>₹199</span><span>₹499</span><span>₹999</span><span>Custom</span></div>
-<a id="sponsor-payment" class="cta" hidden>Continue to secure payment</a>
-<p id="sponsor-status" class="status" role="status">Online contributions are not available yet. You can still use FACHS for free.</p>
-<p class="small">Payments are voluntary support for FACHS, not charitable donations or purchases of additional features. Payment processing, when enabled, takes place on Razorpay's hosted page.</p>
+<p class="small">Choose a one-time contribution:</p>
+<form id="sponsor-form">
+<div class="amounts" role="group" aria-label="Contribution amount">
+<button type="button" data-amount="49" aria-pressed="false">₹49</button>
+<button type="button" data-amount="99" aria-pressed="false">₹99</button>
+<button type="button" data-amount="199" aria-pressed="true">₹199</button>
+<button type="button" data-amount="499" aria-pressed="false">₹499</button>
+<button type="button" data-amount="999" aria-pressed="false">₹999</button>
+<button type="button" data-amount="custom" aria-pressed="false">Custom</button>
+</div>
+<div id="custom-wrap" hidden><label for="custom-amount">Custom amount in ₹ (1–100,000)</label><input id="custom-amount" type="number" min="1" max="100000" step="0.01" inputmode="decimal" disabled></div>
+<p id="sponsor-test" class="test-note" hidden>Test mode: no real money will be charged.</p>
+<button type="submit" id="sponsor-payment" class="cta" disabled>Support with ₹199</button>
+</form>
+<button type="button" id="sponsor-retry" class="cta" hidden>Retry payment verification</button>
+<p id="sponsor-status" class="status" role="status" aria-live="polite">Checking payment availability…</p>
+<p class="small">Payments are voluntary support for FACHS, not charitable donations or purchases of additional features. Payment processing takes place securely in Razorpay Checkout.</p>
 </section>
 <section class="panel" aria-labelledby="brand-title">
 <h2 id="brand-title">Partner with FACHS</h2>
