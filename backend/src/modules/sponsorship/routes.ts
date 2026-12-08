@@ -4,7 +4,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 export const sponsorshipRouter = Router();
-sponsorshipRouter.use(rateLimit({ windowMs: 60_000, max: 20, standardHeaders: true, legacyHeaders: false }));
+const sponsorshipLimiter = rateLimit({ windowMs: 60_000, max: 20, standardHeaders: true, legacyHeaders: false });
 
 const MIN_AMOUNT = 100;
 const MAX_AMOUNT = 10_000_000; // INR 100,000; deliberate limit for voluntary support.
@@ -69,12 +69,12 @@ async function razorpay(auth: Credentials, path: string, body?: object): Promise
   return response.json();
 }
 
-sponsorshipRouter.get("/sponsor-status", (_req, res) => {
+sponsorshipRouter.get("/sponsor-status", sponsorshipLimiter, (_req, res) => {
   const auth = credentials();
   return res.json({ enabled: Boolean(auth), testMode: Boolean(auth?.keyId.startsWith("rzp_test_")) });
 });
 
-sponsorshipRouter.post("/create-order", async (req, res) => {
+sponsorshipRouter.post("/create-order", sponsorshipLimiter, async (req, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Enter a whole amount from ₹1 to ₹100,000 in paise (INR)." });
   const auth = credentials();
@@ -97,7 +97,7 @@ sponsorshipRouter.post("/create-order", async (req, res) => {
   }
 });
 
-sponsorshipRouter.post("/verify-payment", async (req, res) => {
+sponsorshipRouter.post("/verify-payment", sponsorshipLimiter, async (req, res) => {
   const parsed = verifySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Missing or invalid payment verification fields." });
   const auth = credentials();
