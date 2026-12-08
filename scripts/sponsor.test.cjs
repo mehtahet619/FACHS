@@ -7,7 +7,7 @@ const source = fs.readFileSync(path.join(__dirname, "../frontend/sponsor.js"), "
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function setup({ enabled = true, verifySuccess = true } = {}) {
   const el = () => ({ hidden: false, disabled: false, value: "", events: {}, addEventListener(name, cb) { this.events[name] = cb; }, setAttribute() {}, focus() {} });
-  const ids = ["sponsor-form", "sponsor-payment", "sponsor-retry", "sponsor-status", "custom-amount", "custom-wrap", "sponsor-test", "sponsor-contact", "sponsor-contact-status"];
+  const ids = ["sponsor-form", "sponsor-payment", "sponsor-retry", "sponsor-status", "custom-amount", "custom-wrap", "sponsor-test", "sponsor-contact"];
   const nodes = Object.fromEntries(ids.map(id => [id, el()]));
   const choices = ["49", "99", "199", "499", "999", "custom"].map(amount => Object.assign(el(), { dataset: { amount } }));
   nodes["sponsor-form"].querySelectorAll = () => choices;
