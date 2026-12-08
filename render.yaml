@@ -177,7 +177,7 @@ services:
         value: https://adaptive-fit-api.onrender.com
       # If a custom domain is configured, keep this and backend FRONTEND_ORIGIN aligned with it.
       - key: PUBLIC_SITE_URL
-        value: https://adaptive-fit-web.onrender.com
+        value: https://fachs.fit
       - key: GA4_MEASUREMENT_ID
         sync: false
       - key: CLARITY_PROJECT_ID
