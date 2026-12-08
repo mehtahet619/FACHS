@@ -147,7 +147,7 @@
   });
   const email = config.contactEmail;
   if (typeof email === "string" && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)) {
-    contact.href = "mailto:" + email + "?subject=Advertising%20on%20FACHS";
+    contact.href = "mailto:" + email + contact.search;
     contact.textContent = email;
   }
   try {
