@@ -155,6 +155,9 @@ services:
         value: noindex, nofollow
     routes:
       - type: rewrite
+        source: /sponsor
+        destination: /sponsor.html
+      - type: rewrite
         source: /terms
         destination: /terms.html
       - type: rewrite
@@ -181,4 +184,8 @@ services:
       - key: GA4_MEASUREMENT_ID
         sync: false
       - key: CLARITY_PROJECT_ID
+        sync: false
+      - key: SPONSOR_PAYMENT_URL
+        sync: false
+      - key: SPONSOR_CONTACT_EMAIL
         sync: false
