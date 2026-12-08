@@ -38,6 +38,7 @@
 <meta name="twitter:image" content="https://adaptive-fit-web.onrender.com/assets/gym-intro.webp" />
 <base id="app-base" href="./" />
 <script>
+  if (location.pathname === "/sponsor" || location.pathname === "/sponsor/") location.replace("/sponsor.html" + location.search + location.hash);
   if (location.protocol !== "file:") document.getElementById("app-base").href = "/";
   if (location.pathname !== "/") document.documentElement.classList.add("private-route");
 </script>
