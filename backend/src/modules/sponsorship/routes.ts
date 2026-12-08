@@ -82,7 +82,7 @@ sponsorshipRouter.post("/create-order", sponsorshipLimiter, async (req, res) => 
   const { amount, currency } = parsed.data;
   try {
     // Generate receipt on the server: unique, under Razorpay's 40 character limit.
-    const receipt = "sp_" + randomUUID().replaceAll("-", "");
+    const receipt = "sp_" + randomUUID();
     const order = orderSchema.parse(await razorpay(auth, "/orders", { amount, currency, receipt, partial_payment: false, notes: { purpose: "FACHS sponsorship" } }));
     if (order.amount !== amount || order.currency !== currency) throw new Error("Unexpected order");
     return res.status(201).json({
