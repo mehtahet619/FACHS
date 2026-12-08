@@ -1,1 +1,1 @@
-window.FACHS_SPONSOR_CONFIG = { paymentUrl: "", contactEmail: "" };
+window.FACHS_SPONSOR_CONFIG = { contactEmail: "" };
