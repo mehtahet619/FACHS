@@ -102,6 +102,7 @@
       const order = await request("create-order", { amount, currency: "INR" });
       if (order.amount !== amount || order.currency !== "INR" || !order.order_id || !order.order_token || !order.key_id) throw new Error("Invalid order response.");
       testNote.hidden = !order.key_id.startsWith("rzp_test_");
+      let callbackReceived = false;
       const checkout = new window.Razorpay({
         key: order.key_id,
         amount: order.amount,
@@ -111,6 +112,8 @@
         order_id: order.order_id,
         theme: { color: "#17643a" },
         handler: response => {
+          if (callbackReceived) return;
+          callbackReceived = true;
           // Keep the original server-issued order and amount, not arbitrary callback IDs.
           if (response.razorpay_order_id !== order.order_id) {
             message("Unexpected payment order. Do not pay again; contact FACHS.");
@@ -127,7 +130,7 @@
           void verify();
         },
         modal: { ondismiss: () => {
-          if (pending || !busy) return;
+          if (callbackReceived || pending || !busy) return;
           busy = false; refresh();
           message("Checkout closed. If you were charged, check Razorpay before paying again.");
         } },
