@@ -59,6 +59,8 @@ const allowedFrontendOrigins = new Set(
 function isAllowedFrontendOrigin(origin: string): boolean {
   const normalized = origin.replace(/\/$/, "");
   if (allowedFrontendOrigins.has(normalized)) return true;
+  // FACHS owns these public origins; existing Render services may predate the custom-domain configuration.
+  if (normalized === "https://fachs.fit" || normalized === "https://www.fachs.fit") return true;
   // Render preview deploys use unique subdomains. Trust only the configured
   // static-site service, not every arbitrary *.onrender.com origin.
   if (!allowedRenderServiceId) return false;
@@ -134,7 +136,7 @@ const GUEST_ID_PATTERN = /^[a-zA-Z0-9-]{16,80}$/;
 
 async function getPriceGuessSummary(userId?: string, guestId?: string) {
   const aggregate = await db.get<{ average: number | string | null; count: number | string }>(
-    "SELECT AVG(price) AS average, COUNT(*) AS count FROM (SELECT price FROM PricingGuess UNION ALL SELECT price FROM PricingGuessGuest)"
+    "SELECT AVG(price) AS average, COUNT(*) AS count FROM (SELECT price FROM PricingGuess UNION ALL SELECT price FROM PricingGuessGuest) AS all_guesses"
   );
   const ownGuess = userId
     ? await db.get<{ price: number }>("SELECT price FROM PricingGuess WHERE userId = ?", userId)
