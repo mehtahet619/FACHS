@@ -1691,7 +1691,7 @@ async function renderGenerateWorkoutPrompt(plan) {
         <div class="workout-day-complete-mark">✓</div>
         <div class="card-label">Today's workout is complete <span>✓</span></div>
         <h2>Great work today!</h2>
-        <p class="card-sub">You've completed your workout for today. Please come back tomorrow for your next session. Your next workout in the plan is saved.</p>
+        <p class="card-sub">You've completed your workout for today. Please come back tomorrow for your next session. Your next workout in the plan is saved.</p><p class="card-sub"><a href="/sponsor.html">Enjoying FACHS? Help keep it free.</a></p>
       </section>`;
     if (plan?.activePlan) wirePlanActions(plan);
     return;
@@ -2312,7 +2312,7 @@ function renderWorkout(workout, plan) {
         </section>`;
     })()
     : completedWorkout
-      ? `<section class="workout-complete-card"><div class="workout-complete-mark">✓</div><h2>Workout complete</h2><p>${loggedSets} of ${totalSets} planned sets logged. Nice work.</p>${nextPlanWorkout ? `<div class="workout-next-hint">Next in your plan: <strong>${escapeWorkoutText(nextPlanWorkout)}</strong></div>` : ""}<p>Please come back tomorrow for your next workout. FACHS will keep your next session ready.</p></section>`
+      ? `<section class="workout-complete-card"><div class="workout-complete-mark">✓</div><h2>Workout complete</h2><p>${loggedSets} of ${totalSets} planned sets logged. Nice work.</p>${nextPlanWorkout ? `<div class="workout-next-hint">Next in your plan: <strong>${escapeWorkoutText(nextPlanWorkout)}</strong></div>` : ""}<p>Please come back tomorrow for your next workout. FACHS will keep your next session ready.</p><p class="card-sub"><a href="/sponsor.html">Enjoying FACHS? Help keep it free.</a></p></section>`
       : `<section class="workout-next-card" aria-live="polite"><div class="workout-eyebrow">UP NEXT</div><h2>All planned sets are done</h2><p>Finish your workout to save it and move your plan forward.</p></section>`;
 
   const exerciseRows = progress.map((item, index) => {
