@@ -55,3 +55,16 @@ FACHS is designed to guide, not control. Your workout recommendations can adapt 
 ---
 
 **FACHS: Train smarter. Eat mindfully. Stay consistent.**
+
+
+## Optional sponsorship
+
+The public sponsor page is available at `/sponsor` (or directly at `/sponsor.html`). It never requires authentication or unlocks paid features.
+
+1. Confirm that Razorpay permits voluntary support for the registered FACHS business and publish a live Payment Page named Support FACHS with a customer-decides-amount field.
+2. In the Render static site, set `SPONSOR_PAYMENT_URL` to the verified public payment-page URL. Only HTTPS links on supported Razorpay hosts are accepted. Never provide an API secret in frontend settings.
+3. Optionally set `SPONSOR_CONTACT_EMAIL` to a verified public business email for corporate partnership enquiries.
+4. Deploy the static frontend and verify both sponsor URLs and the hosted payment flow. Add a /sponsor rewrite to /sponsor.html above the wildcard rewrite if managing routes manually.
+5. Reconcile contributions in the Razorpay dashboard; this initial release does not record payments, issue badges, or grant XP in FACHS.
+
+Run the sponsorship link tests with `node --test scripts/sponsor.test.cjs`. Without configuration, payment and contact links remain unavailable.
