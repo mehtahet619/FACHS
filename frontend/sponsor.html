@@ -18,7 +18,7 @@
 </style>
 <script src="/config.js" defer></script>
 <script src="/sponsor-config.js" defer></script>
-<script src="/sponsor.js?v=payu-v1" defer></script>
+<script src="/sponsor.js?v=payu-links-v2" defer></script>
 </head>
 <body>
 <header><a class="brand" href="/"><img src="/assets/site-logo.png" alt="">FACHS</a><a href="/">Back to FACHS</a></header>
@@ -40,15 +40,10 @@
 <button type="button" data-amount="custom" aria-pressed="false">Custom</button>
 </div>
 <div id="custom-wrap" hidden><label for="custom-amount">Custom amount in ₹ (1–100,000)</label><input id="custom-amount" type="number" min="1" max="100000" step="0.01" inputmode="decimal" disabled></div>
-<div class="payment-details">
-<label for="sponsor-name">Name</label><input id="sponsor-name" name="firstname" autocomplete="given-name" maxlength="60" required>
-<label for="sponsor-email">Email</label><input id="sponsor-email" name="email" type="email" autocomplete="email" maxlength="120" required>
-<label for="sponsor-phone">Mobile number</label><input id="sponsor-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" pattern="[0-9]{10}" maxlength="10" required placeholder="10-digit Indian mobile number">
-<p class="small">These details are required by PayU to process your payment.</p>
-</div>
 <p id="sponsor-test" class="test-note" hidden>Test mode: no real money will be charged.</p>
 <button type="submit" id="sponsor-payment" class="cta" disabled>Support with ₹199</button>
 </form>
+<a id="sponsor-resume" class="cta" hidden>Open existing PayU payment link</a>
 <button type="button" id="sponsor-retry" class="cta" hidden>Retry payment verification</button>
 <p id="sponsor-status" class="status" role="status" aria-live="polite">Checking payment availability…</p>
 <p class="small">Optional one-time support for FACHS. No recurring charges or additional feature access. Payments are processed securely by PayU.</p>

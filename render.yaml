@@ -13,9 +13,11 @@ services:
         value: 22.14.0
       - key: DATABASE_URL
         sync: false
-      - key: PAYU_MERCHANT_KEY
+      - key: PAYU_CLIENT_ID
         sync: false
-      - key: PAYU_MERCHANT_SALT
+      - key: PAYU_CLIENT_SECRET
+        sync: false
+      - key: PAYU_MERCHANT_ID
         sync: false
       - key: PAYU_MODE
         sync: false

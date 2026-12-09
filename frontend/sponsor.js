@@ -9,8 +9,11 @@
   const choices = [...form.querySelectorAll("[data-amount]")];
   const testNote = document.getElementById("sponsor-test");
   const contact = document.getElementById("sponsor-contact");
-  const inputs = ["sponsor-name", "sponsor-email", "sponsor-phone"].map(id => document.getElementById(id));
-  const pendingKey = "fachs-payu-pending-v1";
+  const resume = document.getElementById("sponsor-resume");
+  function safeLink(value) {
+    try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password && !url.port && ["pmny.in","payu.in","payumoney.com"].some(domain => url.hostname === domain || url.hostname.endsWith("." + domain)); } catch { return false; }
+  }
+  const pendingKey = "fachs-payu-links-pending-v2";
   let amountChoice = "199", busy = false, enabled = false, pending = null;
   function message(text) { status.textContent = text; }
   function paise() {
@@ -24,7 +27,8 @@
     const amount = paise();
     const locked = busy || Boolean(pending) || !enabled;
     choices.forEach(button => { button.disabled = locked; });
-    inputs.forEach(input => { input.disabled = locked; });
+    resume.hidden = !pending || !safeLink(pending.paymentLink);
+    if (!resume.hidden) resume.href = pending.paymentLink;
     custom.disabled = amountChoice !== "custom" || locked;
     pay.disabled = locked || !amount;
     pay.textContent = amount ? "Support with ₹" + (amount / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "Enter an amount";
@@ -82,28 +86,14 @@
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const amount = paise();
-    if (!enabled || busy || pending || !amount || !form.reportValidity()) return;
-    const [firstname, email, phone] = inputs.map(input => input.value.trim());
+    if (!enabled || busy || pending || !amount) return;
     busy = true; refresh();
     message("Preparing secure PayU checkout…");
     try {
-      const order = await request("payu/start", { amount, firstname, email, phone });
-      if (!["https://secure.payu.in/_payment", "https://test.payu.in/_payment"].includes(order.action) ||
-          order.pending?.amount !== amount || order.fields?.txnid !== order.pending?.txnid ||
-          !order.pending?.token || !order.fields?.hash) throw new Error("Invalid checkout response.");
-      const checkout = document.createElement("form");
-      checkout.method = "POST";
-      checkout.action = order.action;
-      checkout.hidden = true;
-      for (const [name, value] of Object.entries(order.fields)) {
-        const field = document.createElement("input");
-        field.type = "hidden"; field.name = name; field.value = String(value);
-        checkout.appendChild(field);
-      }
-      // Persist only the signed order reference, never the customer's contact details.
-      remember(order.pending);
-      document.body.appendChild(checkout);
-      checkout.submit();
+      const order = await request("payu/start", { amount });
+      if (!safeLink(order.paymentLink) || order.pending?.amount !== amount || !order.pending?.txnid || !order.pending?.token) throw new Error("Invalid checkout response.");
+      remember({ ...order.pending, paymentLink: order.paymentLink });
+      location.assign(order.paymentLink);
     } catch (error) {
       busy = false; refresh();
       message(error.message || "Unable to start checkout.");
@@ -116,7 +106,7 @@
   }
   try {
     const stored = JSON.parse(sessionStorage.getItem(pendingKey) || "null");
-    if (stored?.txnid && stored?.token && Number.isSafeInteger(stored.amount)) pending = stored;
+    if (stored?.txnid && stored?.token && Number.isSafeInteger(stored.amount) && safeLink(stored.paymentLink)) pending = stored;
   } catch { /* Checkout cannot start unless its reference can be saved. */ }
   const returned = new URLSearchParams(location.search).has("payu_return");
   if (returned) history.replaceState(null, "", location.pathname);
