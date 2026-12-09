@@ -14,7 +14,7 @@ const tokenResponse = z.object({ access_token: z.string().min(1), expires_in: z.
 const linkResponse = z.object({ status: z.coerce.number(), result: z.object({
   invoiceNumber: z.string(), paymentLink: z.string().optional(), totalAmount: z.coerce.number(),
   totalAmountCollected: z.coerce.number().optional(), status: z.string().optional(), active: z.boolean().optional(),
-  isPartialPaymentAllowed: z.boolean().optional(),
+  isPartialPaymentAllowed: z.boolean().optional(), addedOn: z.string().optional(),
 }).nullable() });
 const returnUrl = "https://fachs.fit/sponsor.html?payu_return=1";
 const callbackUrl = "https://adaptive-fit-api.onrender.com/api/payu/return";
@@ -46,7 +46,7 @@ async function accessToken(auth: Credentials): Promise<string> {
   })();
   try { return await inflight; } finally { inflight = undefined; }
 }
-async function payu(auth: Credentials, path: string, body?: object) {
+async function payuRequest(auth: Credentials, path: string, body?: object): Promise<unknown> {
   const base = auth.mode === "live" ? "https://oneapi.payu.in" : "https://uatoneapi.payu.in";
   const response = await fetch(base + "/payment-links" + path, {
     method: body ? "POST" : "GET",
@@ -55,7 +55,10 @@ async function payu(auth: Credentials, path: string, body?: object) {
   });
   if (response.status === 401) cached = undefined;
   if (!response.ok) throw new Error("PayU request failed");
-  const result = linkResponse.parse(await response.json());
+  return response.json();
+}
+async function payu(auth: Credentials, path: string, body?: object) {
+  const result = linkResponse.parse(await payuRequest(auth, path, body));
   if (result.status !== 0 || !result.result) throw new Error("PayU rejected request");
   return result.result;
 }
@@ -70,6 +73,37 @@ export function paidLink(link: { invoiceNumber: string; totalAmount: number; tot
   return link.invoiceNumber === txnid && Math.round(link.totalAmount * 100) === amount &&
     link.status?.toLowerCase() === "paid" && link.totalAmountCollected !== undefined &&
     Math.round(link.totalAmountCollected * 100) === amount && link.isPartialPaymentAllowed !== true;
+}
+type LinkInfo = z.infer<typeof linkResponse>["result"];
+const transactionResponse = z.object({ status: z.coerce.number(), result: z.object({
+  pages: z.coerce.number().int().nonnegative(),
+  data: z.array(z.object({
+    transactionId: z.string().min(1),
+    status: z.string(),
+  })),
+}) });
+export function reconciledPayment(link: NonNullable<LinkInfo>, txnid: string, amount: number, attempts: { transactionId: string; status: string }[]): string | null {
+  // PayU can expire single-use links after payment. Link lifecycle is distinct from transaction status.
+  if (link.invoiceNumber !== txnid || Math.round(link.totalAmount * 100) !== amount ||
+      link.totalAmountCollected === undefined || Math.round(link.totalAmountCollected * 100) !== amount ||
+      link.isPartialPaymentAllowed === true) return null;
+  const successful = attempts.filter(attempt => attempt.status.toLowerCase() === "success");
+  if (successful.length !== 1) return null;
+  return successful[0]?.transactionId || null;
+}
+async function fetchAttempts(auth: Credentials, txnid: string, addedOn?: string) {
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  const fallback = new Date(Date.now() + 19800000 - 7 * 86400000).toISOString().slice(0, 10);
+  const earliest = new Date(Date.now() + 19800000 - 30 * 86400000).toISOString().slice(0, 10);
+  const created = addedOn?.slice(0, 10);
+  const dateFrom = created && /^\d{4}-\d{2}-\d{2}$/.test(created) && created <= today
+    ? (created < earliest ? earliest : created) : fallback;
+  // Request tomorrow as the upper bound to include all of today's IST transactions.
+  const dateTo = new Date(Date.now() + 19800000 + 86400000).toISOString().slice(0, 10);
+  const query = new URLSearchParams({ pageSize: "100", dateFrom, dateTo });
+  const result = transactionResponse.parse(await payuRequest(auth, "/" + encodeURIComponent(txnid) + "/txns?" + query.toString()));
+  if (result.status !== 0 || result.result.pages > 1) throw new Error("Incomplete PayU transaction history");
+  return result.result.data;
 }
 export function safePaymentUrl(value: string): string {
   const url = new URL(value);
@@ -112,8 +146,19 @@ sponsorshipRouter.post("/payu/verify", limiter, async (req, res) => {
   try {
     const link = await payu(auth, "/" + encodeURIComponent(txnid));
     if (paidLink(link, txnid, amount)) return res.json({ success: true, payment_id: txnid, amount, testMode: auth.mode === "test" });
-    if (link.invoiceNumber === txnid && Math.round(link.totalAmount * 100) === amount && link.status?.toLowerCase() === "active" && link.active === true && link.totalAmountCollected === 0) return res.json({ success: false, active: true });
+    if (link.invoiceNumber === txnid && Math.round(link.totalAmount * 100) === amount) {
+      // Never assume a failed transaction from a link's active/expired flag.
+      const attempts = await fetchAttempts(auth, txnid, link.addedOn);
+      const verified = reconciledPayment(link, txnid, amount, attempts);
+      if (verified) return res.json({ success: true, payment_id: verified, amount, testMode: auth.mode === "test" });
+      const hasUnresolved = attempts.some(attempt => !["failure", "failed", "cancelled", "usercancelled"].includes(attempt.status.toLowerCase()));
+      if (!hasUnresolved && link.active === true && link.status?.toLowerCase() === "active" && link.totalAmountCollected === 0) return res.json({ success: false, active: true });
+      console.info("[PayU] Verification pending", { invoice: txnid, linkStatus: link.status, expectedPaise: amount, collectedPaise: link.totalAmountCollected === undefined ? null : Math.round(link.totalAmountCollected * 100), attempts: attempts.length, successfulAttempts: attempts.filter(attempt => attempt.status.toLowerCase() === "success").length });
+    }
     // An active or expired link is not proof that a bank transaction failed.
     return res.status(409).json({ error: "Payment is not confirmed. Check your original payment link or retry verification." });
-  } catch { return res.status(503).json({ error: "PayU verification unavailable. Do not pay again." }); }
+  } catch (error) {
+    console.warn("[PayU] Verification request failed", { invoice: txnid, errorType: error instanceof Error ? error.name : "Unknown" });
+    return res.status(503).json({ error: "PayU verification unavailable. Do not pay again." });
+  }
 });
