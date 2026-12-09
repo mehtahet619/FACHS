@@ -1,20 +1,17 @@
 (() => {
   const config = window.FACHS_SPONSOR_CONFIG || {};
-  const form = document.getElementById("sponsor-form");
-  const pay = document.getElementById("sponsor-payment");
-  const retry = document.getElementById("sponsor-retry");
-  const status = document.getElementById("sponsor-status");
-  const custom = document.getElementById("custom-amount");
-  const customWrap = document.getElementById("custom-wrap");
+  const byId = id => document.getElementById(id);
+  const form = byId("sponsor-form"), pay = byId("sponsor-payment"), status = byId("sponsor-status");
+  const custom = byId("custom-amount"), customWrap = byId("custom-wrap"), testNote = byId("sponsor-test");
+  const contact = byId("sponsor-contact"), thanks = byId("sponsor-thanks"), gif = byId("thanks-gif");
   const choices = [...form.querySelectorAll("[data-amount]")];
-  const testNote = document.getElementById("sponsor-test");
-  const contact = document.getElementById("sponsor-contact");
-  const resume = document.getElementById("sponsor-resume");
+  const pendingKey = "fachs-payu-links-pending-v2";
+  const returned = new URLSearchParams(location.search).has("payu_return") ||
+    /^\/(?:sucess|success|payment-success|failure|payment-failure)\/?$/i.test(location.pathname);
+  let amountChoice = "199", busy = false, enabled = false, pending = null, resumable = false, confirmed = false;
   function safeLink(value) {
     try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password && !url.port && ["pmny.in","payu.in","payumoney.com"].some(domain => url.hostname === domain || url.hostname.endsWith("." + domain)); } catch { return false; }
   }
-  const pendingKey = "fachs-payu-links-pending-v2";
-  let amountChoice = "199", busy = false, enabled = false, pending = null;
   function message(text) { status.textContent = text; }
   function paise() {
     const raw = amountChoice === "custom" ? custom.value : amountChoice;
@@ -25,15 +22,11 @@
   }
   function refresh() {
     const amount = paise();
-    const locked = busy || Boolean(pending) || !enabled;
+    const locked = busy || Boolean(pending) || !enabled || confirmed;
     choices.forEach(button => { button.disabled = locked; });
-    resume.hidden = !pending || !safeLink(pending.paymentLink);
-    if (!resume.hidden) resume.href = pending.paymentLink;
     custom.disabled = amountChoice !== "custom" || locked;
-    pay.disabled = locked || !amount;
-    pay.textContent = amount ? "Support with ₹" + (amount / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "Enter an amount";
-    retry.hidden = !pending;
-    retry.disabled = busy;
+    pay.disabled = busy || confirmed || (!pending && (!enabled || !amount));
+    pay.textContent = busy ? "Please wait…" : pending ? (resumable ? "Continue to PayU" : "Check payment status") : amount ? "Support with ₹" + (amount / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "Enter an amount";
   }
   function remember(value) {
     if (value) sessionStorage.setItem(pendingKey, JSON.stringify(value));
@@ -43,35 +36,55 @@
   }
   async function request(path, body) {
     const response = await fetch(window.API_BASE + "/api/" + path, {
-      method: body ? "POST" : "GET",
-      headers: body ? { "Content-Type": "application/json" } : {},
-      body: body ? JSON.stringify(body) : undefined,
-      credentials: "omit",
-      signal: AbortSignal.timeout(65000),
-      cache: "no-store",
+      method: body ? "POST" : "GET", headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined, credentials: "omit",
+      signal: AbortSignal.timeout(65000), cache: "no-store",
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Payment service is unavailable.");
     return data;
   }
-  async function verify() {
-    if (!pending || busy) return;
-    busy = true; refresh();
+  function celebrate(result) {
+    confirmed = true;
+    remember(null);
+    byId("sponsor-checkout").hidden = true;
+    byId("sponsor-intro").hidden = true;
+    byId("sponsor-advertise").hidden = true;
+    byId("thanks-label").textContent = result.testMode ? "TEST PAYMENT CONFIRMED" : "PAYMENT CONFIRMED";
+    byId("thanks-reference").textContent = (result.testMode ? "No real money was charged. " : "") + "Reference: " + result.payment_id;
+    gif.src = "https://giphy.com/embed/TjSPQgowhhJdHgvnwA";
+    thanks.hidden = false;
+    const end = Date.now() + 15000;
+    const timer = setInterval(() => {
+      const seconds = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      byId("thanks-countdown").textContent = "Returning to the sponsor page in " + seconds + " seconds.";
+    }, 1000);
+    setTimeout(() => { clearInterval(timer); location.replace("https://fachs.fit/sponsor.html"); }, 15000);
+  }
+  async function verify({ automatic = false } = {}) {
+    if (!pending || busy || confirmed) return;
+    busy = true; resumable = false; refresh();
     message("Verifying your payment. Please do not pay again.");
     try {
-      const result = await request("payu/verify", pending);
-      if (result.success === true) {
-        const reference = result.payment_id;
-        remember(null);
-        message((result.testMode ? "Test payment verified. No real money was charged." : "Thank you for supporting FACHS! Your contribution is verified.") + " Reference: " + reference);
-      } else if (result.failed === true) {
-        remember(null);
-        message("PayU confirmed that the payment failed or was cancelled. You may try again.");
-      } else {
-        throw new Error("Payment is not confirmed.");
+      const attempts = automatic && returned ? 4 : 1;
+      for (let i = 0; i < attempts; i++) {
+        try {
+          const result = await request("payu/verify", pending);
+          if (result.success === true) { celebrate(result); return; }
+          if (result.failed === true) {
+            remember(null);
+            message("PayU confirmed the payment did not complete. You may try again.");
+            return;
+          }
+          if (result.active === true && !returned) {
+            resumable = true;
+            message("Continue your existing payment securely through PayU.");
+            return;
+          }
+        } catch { /* Retry briefly on the return page; do not treat unknown status as failure. */ }
+        if (i + 1 < attempts) await new Promise(resolve => setTimeout(resolve, 2500));
       }
-    } catch (error) {
-      message((error.message || "Verification unavailable.") + " Retry verification before making another payment. Reference: " + (pending?.txnid || ""));
+      message("Payment confirmation is pending. Check status before paying again. Reference: " + pending.txnid);
     } finally { busy = false; refresh(); }
   }
   choices.forEach(button => button.addEventListener("click", () => {
@@ -82,11 +95,16 @@
     if (amountChoice === "custom") custom.focus();
   }));
   custom.addEventListener("input", refresh);
-  retry.addEventListener("click", () => void verify());
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (busy || confirmed) return;
+    if (pending) {
+      if (resumable && safeLink(pending.paymentLink)) location.assign(pending.paymentLink);
+      else await verify();
+      return;
+    }
     const amount = paise();
-    if (!enabled || busy || pending || !amount) return;
+    if (!enabled || !amount) return;
     busy = true; refresh();
     message("Preparing secure PayU checkout…");
     try {
@@ -94,33 +112,26 @@
       if (!safeLink(order.paymentLink) || order.pending?.amount !== amount || !order.pending?.txnid || !order.pending?.token) throw new Error("Invalid checkout response.");
       remember({ ...order.pending, paymentLink: order.paymentLink });
       location.assign(order.paymentLink);
-    } catch (error) {
-      busy = false; refresh();
-      message(error.message || "Unable to start checkout.");
-    }
+    } catch (error) { busy = false; refresh(); message(error.message || "Unable to start checkout."); }
   });
   const email = config.contactEmail;
   if (typeof email === "string" && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)) {
-    contact.href = "mailto:" + email + contact.search;
-    contact.textContent = email;
+    contact.href = "mailto:" + email + contact.search; contact.textContent = email;
   }
   try {
     const stored = JSON.parse(sessionStorage.getItem(pendingKey) || "null");
     if (stored?.txnid && stored?.token && Number.isSafeInteger(stored.amount) && safeLink(stored.paymentLink)) pending = stored;
-  } catch { /* Checkout cannot start unless its reference can be saved. */ }
-  const returned = new URLSearchParams(location.search).has("payu_return");
-  if (returned) history.replaceState(null, "", location.pathname);
+  } catch { /* Do not start checkout unless its reference can be stored. */ }
   refresh();
   request("sponsor-status").then(data => {
     enabled = data.provider === "payu" && data.enabled === true;
     testNote.hidden = !data.testMode;
-    if (!pending) message(returned ? "No local payment reference found. If charged, contact FACHS before paying again." : enabled ? (data.testMode ? "Test checkout: no real money will be charged." : "Secure checkout by PayU · One-time payment") : "Payments are currently unavailable.");
-    else message("A payment needs verification. Do not pay again; use Retry payment verification.");
-    if (returned && !pending) enabled = false;
+    if (returned && !pending) { enabled = false; message("No local payment reference found. If charged, contact FACHS before paying again."); }
+    else if (!pending) message(enabled ? (data.testMode ? "Test checkout: no real money will be charged." : "Secure checkout by PayU · One-time payment") : "Payments are currently unavailable.");
     refresh();
-    if (pending) void verify();
+    if (pending) void verify({ automatic: true });
   }).catch(() => {
-    message(pending ? "Payment verification is pending. Use Retry payment verification." : "Unable to connect to payments. Refresh to try again.");
+    message(pending ? "Payment verification is pending. Check payment status." : "Unable to connect to payments. Refresh to try again.");
     refresh();
   });
 })();
