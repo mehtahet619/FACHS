@@ -5,60 +5,61 @@ const vm = require("node:vm");
 const path = require("node:path");
 const source = fs.readFileSync(path.join(__dirname, "../frontend/sponsor.js"), "utf8");
 const tick = () => new Promise(resolve => setImmediate(resolve));
-async function setup({ enabled = true, verifySuccess = true } = {}) {
-  const el = () => ({ hidden: false, disabled: false, value: "", events: {}, addEventListener(name, cb) { this.events[name] = cb; }, setAttribute() {}, focus() {} });
-  const ids = ["sponsor-form", "sponsor-payment", "sponsor-retry", "sponsor-status", "custom-amount", "custom-wrap", "sponsor-test", "sponsor-contact"];
+const pending = { txnid: "sp123", amount: 123, token: "example" };
+async function setup({ enabled = true, testMode = true, stored = null, verify = "success" } = {}) {
+  const el = () => ({ hidden: false, disabled: false, value: "", events: {}, children: [],
+    addEventListener(name, cb) { this.events[name] = cb; }, setAttribute() {}, focus() {},
+    appendChild(child) { this.children.push(child); }, submit() { this.submitted = true; } });
+  const ids = ["sponsor-form", "sponsor-payment", "sponsor-retry", "sponsor-status", "custom-amount", "custom-wrap", "sponsor-test", "sponsor-contact", "sponsor-name", "sponsor-email", "sponsor-phone"];
   const nodes = Object.fromEntries(ids.map(id => [id, el()]));
   const choices = ["49", "99", "199", "499", "999", "custom"].map(amount => Object.assign(el(), { dataset: { amount } }));
   nodes["sponsor-form"].querySelectorAll = () => choices;
-  const requests = [], store = new Map();
-  let options, failed;
-  function Razorpay(opts) { options = opts; this.open = () => {}; this.on = (_event, cb) => { failed = cb; }; }
-  const fetch = async (url, request) => {
-    const body = request.body ? JSON.parse(request.body) : null;
-    requests.push({ url, body });
-    if (url.endsWith("/sponsor-status")) return { ok: true, json: async () => ({ enabled, testMode: true }) };
-    if (url.endsWith("/create-order")) return { ok: true, json: async () => ({ amount: body.amount, currency: "INR", order_id: "order_ABC", order_token: "token", key_id: "rzp_test_example" }) };
-    return { ok: verifySuccess, json: async () => verifySuccess ? { success: true, testMode: true, payment_id: "pay_XYZ" } : { error: "Pending capture" } };
+  nodes["sponsor-form"].reportValidity = () => true;
+  nodes["sponsor-name"].value = "Ada";
+  nodes["sponsor-email"].value = "ada@example.com";
+  nodes["sponsor-phone"].value = "9999999999";
+  const requests = [], store = new Map(), body = el();
+  if (stored) store.set("fachs-payu-pending-v1", JSON.stringify(stored));
+  const fetch = async (url, options) => {
+    const data = options.body ? JSON.parse(options.body) : null;
+    requests.push({ url, data });
+    if (url.endsWith("/sponsor-status")) return { ok: true, json: async () => ({ provider: "payu", enabled, testMode }) };
+    if (url.endsWith("/payu/start")) return { ok: true, json: async () => ({ action: "https://test.payu.in/_payment", fields: { txnid: "sp123", hash: "hash" }, pending: { ...pending, amount: data.amount } }) };
+    return { ok: verify !== "pending", json: async () => verify === "success" ? { success: true, testMode, payment_id: "123" } : verify === "failed" ? { failed: true } : { error: "Still pending" } };
   };
-  vm.runInNewContext(source, { window: { API_BASE: "https://api.example.com", Razorpay }, document: { getElementById: id => nodes[id] }, sessionStorage: { getItem: k => store.get(k), setItem: (k,v) => store.set(k,v), removeItem: k => store.delete(k) }, fetch, AbortSignal, setTimeout, clearTimeout });
-  await tick();
-  const submit = () => nodes["sponsor-form"].events.submit({ preventDefault() {} });
-  return { nodes, choices, requests, submit, getOptions: () => options, fail: () => failed() };
+  vm.runInNewContext(source, { window: { API_BASE: "https://api.example.com" }, document: { getElementById: id => nodes[id], createElement: el, body }, location: { search: "", pathname: "/sponsor" }, history: { replaceState() {} }, URLSearchParams, sessionStorage: { getItem: k => store.get(k), setItem: (k,v) => store.set(k,v), removeItem: k => store.delete(k) }, fetch, AbortSignal });
+  await tick(); await tick();
+  return { nodes, choices, requests, store, body, submit: () => nodes["sponsor-form"].events.submit({ preventDefault() {} }) };
 }
-test("unconfigured backend disables payment", async () => {
+test("unconfigured checkout stays disabled", async () => {
   const a = await setup({ enabled: false });
   assert.equal(a.nodes["sponsor-payment"].disabled, true);
-  await a.submit();
-  assert.equal(a.requests.length, 1);
+  await a.submit(); assert.equal(a.requests.length, 1);
 });
-test("custom decimal amount and successful checkout verification", async () => {
+test("creates a signed hosted form and saves only transaction reference", async () => {
   const a = await setup();
-  a.choices[5].events.click();
-  a.nodes["custom-amount"].value = "1.23";
-  a.nodes["custom-amount"].events.input();
+  a.choices[5].events.click(); a.nodes["custom-amount"].value = "1.23"; a.nodes["custom-amount"].events.input();
   await a.submit();
-  assert.equal(a.requests[1].body.amount, 123);
-  assert.equal(a.getOptions().order_id, "order_ABC");
-  a.getOptions().handler({ razorpay_order_id: "order_ABC", razorpay_payment_id: "pay_XYZ", razorpay_signature: "signature" });
-  await tick();
-  assert.equal(a.requests[2].body.order_token, "token");
-  assert.match(a.nodes["sponsor-status"].textContent, /Test payment verified/);
+  assert.equal(a.requests[1].data.amount, 123);
+  assert.equal(a.body.children[0].action, "https://test.payu.in/_payment");
+  assert.equal(a.body.children[0].submitted, true);
+  assert.equal(a.store.get("fachs-payu-pending-v1"), JSON.stringify(pending));
+  assert.equal(a.nodes["sponsor-payment"].disabled, true);
 });
-test("dismissal permits retry and payment failure is visible", async () => {
-  const a = await setup();
-  await a.submit();
-  a.fail();
-  assert.match(a.nodes["sponsor-status"].textContent, /Payment failed/);
-  a.getOptions().modal.ondismiss();
-  assert.equal(a.nodes["sponsor-payment"].disabled, false);
+test("return verifies with server and clears the pending reference", async () => {
+  const a = await setup({ stored: pending, testMode: false });
+  assert.match(a.nodes["sponsor-status"].textContent, /contribution is verified/);
+  assert.equal(a.store.size, 0);
+  assert.equal(a.nodes["sponsor-test"].hidden, true);
 });
-test("failed verification prevents a second order and offers retry", async () => {
-  const a = await setup({ verifySuccess: false });
-  await a.submit();
-  a.getOptions().handler({ razorpay_order_id: "order_ABC", razorpay_payment_id: "pay_XYZ", razorpay_signature: "signature" });
-  await tick();
+test("pending verification blocks duplicate checkout", async () => {
+  const a = await setup({ stored: pending, verify: "pending" });
   assert.equal(a.nodes["sponsor-payment"].disabled, true);
   assert.equal(a.nodes["sponsor-retry"].hidden, false);
-  assert.match(a.nodes["sponsor-status"].textContent, /Retry payment verification/);
+  assert.match(a.nodes["sponsor-status"].textContent, /Retry verification/);
+});
+test("confirmed failed payment permits another attempt", async () => {
+  const a = await setup({ stored: pending, verify: "failed" });
+  assert.equal(a.nodes["sponsor-payment"].disabled, false);
+  assert.equal(a.store.size, 0);
 });
