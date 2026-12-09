@@ -16,7 +16,8 @@ const linkResponse = z.object({ status: z.coerce.number(), result: z.object({
   totalAmountCollected: z.coerce.number().optional(), status: z.string().optional(), active: z.boolean().optional(),
   isPartialPaymentAllowed: z.boolean().optional(),
 }).nullable() });
-const returnUrl = "https://fachs.fit/sponsor?payu_return=1";
+const returnUrl = "https://fachs.fit/sponsor.html?payu_return=1";
+const callbackUrl = "https://adaptive-fit-api.onrender.com/api/payu/return";
 function credentials() {
   const clientId = process.env.PAYU_CLIENT_ID?.trim();
   const secret = process.env.PAYU_CLIENT_SECRET?.trim();
@@ -93,7 +94,7 @@ sponsorshipRouter.post("/payu/start", limiter, async (req, res) => {
       subAmount: amount / 100, currency: "INR", description: "FACHS voluntary community support", source: "API",
       invoiceNumber: txnid, isPartialPaymentAllowed: false, isAmountFilledByCustomer: false, maxPaymentsAllowed: 1,
       viaEmail: false, viaSms: false, viaWhatsapp: false,
-      successURL: returnUrl, failureURL: returnUrl,
+      successURL: callbackUrl, failureURL: callbackUrl, successUrl: callbackUrl, failureUrl: callbackUrl,
     });
     if (link.invoiceNumber !== txnid || Math.round(link.totalAmount * 100) !== amount || !link.paymentLink || link.active !== true) throw new Error("Invalid link");
     return res.status(201).json({ paymentLink: safePaymentUrl(link.paymentLink), pending: { txnid, amount, token: orderToken(auth.secret, txnid, amount, auth.mode) } });
@@ -111,6 +112,7 @@ sponsorshipRouter.post("/payu/verify", limiter, async (req, res) => {
   try {
     const link = await payu(auth, "/" + encodeURIComponent(txnid));
     if (paidLink(link, txnid, amount)) return res.json({ success: true, payment_id: txnid, amount, testMode: auth.mode === "test" });
+    if (link.invoiceNumber === txnid && Math.round(link.totalAmount * 100) === amount && link.status?.toLowerCase() === "active" && link.active === true && link.totalAmountCollected === 0) return res.json({ success: false, active: true });
     // An active or expired link is not proof that a bank transaction failed.
     return res.status(409).json({ error: "Payment is not confirmed. Check your original payment link or retry verification." });
   } catch { return res.status(503).json({ error: "PayU verification unavailable. Do not pay again." }); }

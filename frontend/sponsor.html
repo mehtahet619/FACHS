@@ -15,18 +15,22 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}a{color:var(--accent)}header,footer{max-width:920px;margin:auto;padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font-weight:800;letter-spacing:.08em}.brand img{width:40px;height:40px;border-radius:10px}main{max-width:760px;margin:36px auto 64px;padding:0 20px}.eyebrow{color:var(--accent);font-size:.8rem;letter-spacing:.14em;font-weight:800}h1{font-size:clamp(2.3rem,6vw,4rem);line-height:1.08;letter-spacing:-.05em;margin:12px 0}h2{font-size:1.35rem;margin:0 0 8px}p{color:var(--muted);margin:0 0 16px}.panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:clamp(20px,4vw,32px);margin-top:24px}.amounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0}.amounts span{border:1px solid var(--line);border-radius:10px;text-align:center;padding:12px 4px;font-weight:700}.cta{display:block;background:var(--button);color:var(--buttonInk);border-radius:12px;text-align:center;padding:14px 20px;text-decoration:none;font-weight:800}.cta[hidden], [hidden]{display:none!important}.small{font-size:.88rem;margin-top:12px}.status{padding:12px;border:1px solid var(--line);border-radius:10px}a:focus-visible{outline:3px solid var(--accent);outline-offset:4px}footer{border-top:1px solid var(--line);font-size:.88rem;color:var(--muted)}footer nav{display:flex;gap:16px;flex-wrap:wrap}
 .amounts button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;padding:12px 4px;cursor:pointer;font-weight:700}.amounts button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}button.cta{width:100%;border:0;cursor:pointer;font:inherit;font-weight:800}button:disabled{opacity:.55;cursor:not-allowed}button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:3px}#custom-amount{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;margin:8px 0 16px}.test-note{font-weight:700;color:var(--accent)}
 .payment-details{display:grid;gap:6px;margin:20px 0}.payment-details input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;margin-bottom:8px}
+.thanks{text-align:center}.thanks h2{font-size:clamp(1.8rem,5vw,2.6rem)}.thanks-cat{display:block;margin:20px auto;width:min(220px,100%);height:auto;border-radius:16px}.thanks .cta{margin-top:20px}.status{margin-top:12px}.thanks-cat{animation:cat-pop .6s ease-out}@keyframes cat-pop{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:scale(1)}}@media(prefers-reduced-motion:reduce){.thanks-cat{animation:none}}
 </style>
 <script src="/config.js" defer></script>
 <script src="/sponsor-config.js" defer></script>
-<script src="/sponsor.js?v=payu-links-v2" defer></script>
+<script src="/sponsor.js?v=payu-thanks-v4" defer></script>
 </head>
 <body>
 <header><a class="brand" href="/"><img src="/assets/site-logo.png" alt="">FACHS</a><a href="/">Back to FACHS</a></header>
 <main>
-<p class="eyebrow">SUPPORT FACHS</p>
+<div id="sponsor-intro"><p class="eyebrow">SUPPORT FACHS</p>
 <h1>Shape the future of fitness.</h1>
-<p>FACHS is building a smarter, more personalized fitness experience for everyone. Join the community shaping what comes next and champion a future where great fitness technology is accessible to all.</p>
-<section class="panel" aria-labelledby="individual-title">
+<p>FACHS is building a smarter, more personalized fitness experience for everyone. Join the community shaping what comes next and champion a future where great fitness technology is accessible to all.</p></div>
+<section id="sponsor-thanks" class="panel thanks" aria-labelledby="thanks-title" hidden>
+<p id="thanks-label" class="eyebrow">PAYMENT CONFIRMED</p><h2 id="thanks-title">Thank you for your support!</h2><div class="thanks-cat"><div style="width:100%;height:0;padding-bottom:124%;position:relative;"><iframe id="thanks-gif" data-src="https://giphy.com/embed/TjSPQgowhhJdHgvnwA" title="Celebrating cat GIF" width="100%" height="100%" style="position:absolute;inset:0;border:0" class="giphy-embed" allowfullscreen referrerpolicy="no-referrer"></iframe></div><p class="small"><a href="https://giphy.com/gifs/cat-dance-brown-ambush-rasel-gazi-TjSPQgowhhJdHgvnwA" target="_blank" rel="noopener noreferrer">via GIPHY</a></p></div><p>You are part of the FACHS journey.</p><p id="thanks-reference" class="small"></p><p id="thanks-countdown" role="status">Returning to the sponsor page in 15 seconds.</p><a class="cta" href="/sponsor.html">Back to sponsor page</a>
+</section>
+<section id="sponsor-checkout" class="panel" aria-labelledby="individual-title">
 <h2 id="individual-title">Become a FACHS supporter</h2>
 <p>Be part of what we’re building. Choose a one-time contribution to support innovation in fitness. Every FACHS feature remains free, whether you contribute or not.</p>
 <p class="small">Choose your contribution:</p>
@@ -43,12 +47,10 @@
 <p id="sponsor-test" class="test-note" hidden>Test mode: no real money will be charged.</p>
 <button type="submit" id="sponsor-payment" class="cta" disabled>Support with ₹199</button>
 </form>
-<a id="sponsor-resume" class="cta" hidden>Open existing PayU payment link</a>
-<button type="button" id="sponsor-retry" class="cta" hidden>Retry payment verification</button>
 <p id="sponsor-status" class="status" role="status" aria-live="polite">Checking payment availability…</p>
 <p class="small">Optional one-time support for FACHS. No recurring charges or additional feature access. Payments are processed securely by PayU.</p>
 </section>
-<section class="panel" aria-labelledby="brand-title">
+<section id="sponsor-advertise" class="panel" aria-labelledby="brand-title">
 <h2 id="brand-title">Advertise with us</h2>
 <p>Run a sponsored fitness challenge or promote your gym, fitness brand or wellness business on FACHS. We clearly label all advertising.</p>
 <a id="sponsor-contact" class="cta" href="mailto:yourfit.os@gmail.com?subject=Advertising%20on%20FACHS&amp;body=Hi%20FACHS%20team%2C%0D%0A%0D%0AI%27m%20interested%20in%20advertising%20with%20FACHS%20on%20behalf%20of%20%5Bbrand%20or%20gym%20name%5D.%20Could%20you%20share%20the%20advertising%20options%2C%20pricing%20and%20next%20steps%3F%0D%0A%0D%0AThanks%2C%0D%0A%5BYour%20name%5D">yourfit.os@gmail.com</a>
