@@ -57,29 +57,20 @@ FACHS is designed to guide, not control. Your workout recommendations can adapt 
 **FACHS: Train smarter. Eat mindfully. Stay consistent.**
 
 
-## Optional sponsorship
+## Optional sponsorship (PayU India)
 
-The public sponsor page is available at `/sponsor` (or directly at `/sponsor.html`). It requires no login and unlocks no paid features. It uses Razorpay Standard Checkout, with Node 22's native fetch and crypto (no additional dependency).
+FACHS provides optional voluntary community support at /sponsor without unlocking paid features. PayU Hosted Checkout uses native Node 22 fetch and crypto. All existing Razorpay payments and refunds must still be reconciled in the old provider dashboard; this integration only handles new PayU payments.
 
-### Local test setup
+Before accepting real payments, get explicit confirmation from PayU that voluntary contributions to the FACHS commercial business are allowed under the registered merchant category. Do not misrepresent contributions as purchases or charitable donations. Configure privacy, refund and merchant disclosures as required.
 
-1. From the backend directory, run `npm ci`. Copy `.env.example` to `.env` if you have not already created a local environment file. Do not overwrite existing environment settings.
-2. Add your rotated Razorpay **test** key ID and secret to the ignored backend `.env` file as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Never put the secret in a frontend file or in Git.
-3. Set `FRONTEND_ORIGIN=http://localhost:5173`, run the usual local database migrations if needed, and start the API using `npm run dev`.
-4. Serve the frontend directory with `python -m http.server 5173`. Visit http://localhost:5173/sponsor.html and select an amount of at least ₹1. The page is visibly labelled test mode when the backend uses a test key.
-5. Use Razorpay's documented test payment instruments. Check success, cancellation, payment failure, and verification retry. Confirm the payment in the Razorpay test dashboard. The API reports success only after both HMAC checks and a matching captured, unrefunded payment from Razorpay.
-6. Run `npm run typecheck` and `npm test -- src/__tests__/sponsorship.test.ts` from backend. Run `node --test scripts/sponsor.test.cjs` from the repository root.
+Backend Render environment (adaptive-fit-api):
+- PAYU_MERCHANT_KEY: PayU merchant key for the intended environment.
+- PAYU_MERCHANT_SALT: corresponding merchant salt, server-side only.
+- PAYU_MODE: test or live (must be explicit).
+- PAYU_SUPPORT_APPROVED: true only after PayU approves this precise voluntary-support use case. Live checkout is disabled otherwise.
 
-### Render setup
+Keep credentials out of Git and frontend settings. Remove old Razorpay keys from Render after migration and reconcile historical payments separately. Test with PayU test credentials first. Both callbacks use https://adaptive-fit-api.onrender.com/api/payu/return and redirect to https://fachs.fit/sponsor. Test this on a deployed environment with public HTTPS callback URLs.
 
-- Put `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` only in the adaptive-fit-api service's environment. Ensure `FRONTEND_ORIGIN` permits https://fachs.fit and any other intended frontend origins.
-- Optionally set the static site's `SPONSOR_CONTACT_EMAIL` to the verified public business email.
-- Deploy the API and static site after merging. Configure /sponsor to /sponsor.html before the wildcard rewrite if routes are managed manually.
-- Confirm the registered business is eligible to receive voluntary support, enable automatic payment capture in Razorpay, test checkout, and complete Razorpay's go-live checklist before replacing test keys with live keys. A test-mode payment never transfers real money.
-- The provider is the payment record of truth for this initial release. There is no new database table, automated reconciliation, webhook or supporter badge. Check payments/refunds in the dashboard; do not issue credits on the basis of browser callbacks. If a payment callback is lost (for example a tab closes before the callback), reconcile using the Razorpay dashboard rather than asking the user to pay again.
+POST /api/payu/start creates a signed form (amount in integer paise, first name, email, 10-digit Indian phone). The browser posts it to PayU's official hosted checkout and saves only the signed transaction reference in sessionStorage. The callback never declares success: POST /api/payu/verify checks the server-issued token, calls PayU Verify Payment and confirms the original transaction ID, amount and captured success. Uncertain transactions remain pending. If the browser loses its reference, reconcile in the PayU dashboard. No new database tables, payment webhooks, supporter badges or credit are created.
 
-### API
-
-- GET /api/sponsor-status: reports configuration and test mode.
-- POST /api/create-order: accepts an integer amount in paise (100–10000000) and INR. The server generates a unique receipt, creates the order and returns its ID, amount, currency, public key ID and signed order token.
-- POST /api/verify-payment: requires razorpay_order_id, razorpay_payment_id, razorpay_signature, order_token and amount. Verifies the original server-issued order token, HMAC-SHA256 signature and Razorpay's payment status. No success is returned for an invalid signature, amount mismatch or uncaptured/refunded payment.
+Run backend npm run typecheck, npm run lint and npm test -- src/__tests__/sponsorship.test.ts. Run node --test scripts/sponsor.test.cjs from the repository root. A successful provider test transaction is required before enabling production.
