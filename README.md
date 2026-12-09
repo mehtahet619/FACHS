@@ -57,20 +57,8 @@ FACHS is designed to guide, not control. Your workout recommendations can adapt 
 **FACHS: Train smarter. Eat mindfully. Stay consistent.**
 
 
-## Optional sponsorship (PayU India)
+## Optional sponsorship (PayU India Payment Links)
 
-FACHS provides optional voluntary community support at /sponsor without unlocking paid features. PayU Hosted Checkout uses native Node 22 fetch and crypto. All existing Razorpay payments and refunds must still be reconciled in the old provider dashboard; this integration only handles new PayU payments.
+The /sponsor page creates a single-use, fixed-amount PayU payment link via OAuth2. The backend uses PAYU_CLIENT_ID, PAYU_CLIENT_SECRET, PAYU_MERCHANT_ID, PAYU_MODE (test or live) and PAYU_SUPPORT_APPROVED (true only after approval for voluntary support). No merchant salt is needed. Store secrets only in the backend environment.
 
-Before accepting real payments, get explicit confirmation from PayU that voluntary contributions to the FACHS commercial business are allowed under the registered merchant category. Do not misrepresent contributions as purchases or charitable donations. Configure privacy, refund and merchant disclosures as required.
-
-Backend Render environment (adaptive-fit-api):
-- PAYU_MERCHANT_KEY: PayU merchant key for the intended environment.
-- PAYU_MERCHANT_SALT: corresponding merchant salt, server-side only.
-- PAYU_MODE: test or live (must be explicit).
-- PAYU_SUPPORT_APPROVED: true only after PayU approves this precise voluntary-support use case. Live checkout is disabled otherwise.
-
-Keep credentials out of Git and frontend settings. Remove old Razorpay keys from Render after migration and reconcile historical payments separately. Test with PayU test credentials first. Both callbacks use https://adaptive-fit-api.onrender.com/api/payu/return and redirect to https://fachs.fit/sponsor. Test this on a deployed environment with public HTTPS callback URLs.
-
-POST /api/payu/start creates a signed form (amount in integer paise, first name, email, 10-digit Indian phone). The browser posts it to PayU's official hosted checkout and saves only the signed transaction reference in sessionStorage. The callback never declares success: POST /api/payu/verify checks the server-issued token, calls PayU Verify Payment and confirms the original transaction ID, amount and captured success. Uncertain transactions remain pending. If the browser loses its reference, reconcile in the PayU dashboard. No new database tables, payment webhooks, supporter badges or credit are created.
-
-Run backend npm run typecheck, npm run lint and npm test -- src/__tests__/sponsorship.test.ts. Run node --test scripts/sponsor.test.cjs from the repository root. A successful provider test transaction is required before enabling production.
+POST /api/payu/start accepts integer paise and creates a PayU invoice in rupees. The browser saves its signed reference in sessionStorage and redirects to the PayU payment link. The return URL is https://fachs.fit/sponsor?payu_return=1; it must be whitelisted with PayU if required. POST /api/payu/verify checks the signed reference and queries the OAuth-authenticated Fetch Payment Link API for matching invoice, amount, paid status and collected amount. An unconfirmed payment can be reopened via the same link, or verification retried. If a reference is lost, reconcile via the PayU dashboard. No webhook or payment ledger is introduced. Historical payments remain in their original provider dashboard. Run backend typecheck, lint, tests and node --test scripts/sponsor.test.cjs before release.
