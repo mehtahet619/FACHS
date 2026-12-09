@@ -165,6 +165,21 @@ services:
         value: noindex, nofollow
     routes:
       - type: rewrite
+        source: /sucess
+        destination: /sponsor.html
+      - type: rewrite
+        source: /success
+        destination: /sponsor.html
+      - type: rewrite
+        source: /payment-success
+        destination: /sponsor.html
+      - type: rewrite
+        source: /failure
+        destination: /sponsor.html
+      - type: rewrite
+        source: /payment-failure
+        destination: /sponsor.html
+      - type: rewrite
         source: /sponsor
         destination: /sponsor.html
       - type: rewrite
