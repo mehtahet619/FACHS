@@ -77,7 +77,7 @@
       if (result.success !== true) throw new Error("Payment has not been verified.");
       const reference = result.payment_id;
       remember(null);
-      message((result.testMode ? "Test payment verified! No real money was charged." : "Thank you for supporting FACHS! Payment verified.") + " Reference: " + reference);
+      message((result.testMode ? "Test payment verified! No real money was charged." : "You’re part of the FACHS journey. Your contribution has been received and verified.") + " Reference: " + reference);
     } catch (error) {
       message((error.message || "Verification unavailable.") + " Use Retry payment verification, not a new payment. Reference: " + pending.razorpay_payment_id);
     } finally { busy = false; refresh(); }
@@ -108,7 +108,7 @@
         amount: order.amount,
         currency: order.currency,
         name: "FACHS",
-        description: "Optional one-time support",
+        description: "FACHS community contribution",
         order_id: order.order_id,
         theme: { color: "#17643a" },
         handler: response => {
@@ -158,7 +158,7 @@
   request("sponsor-status").then(data => {
     enabled = data.enabled === true;
     testNote.hidden = !data.testMode;
-    if (!pending) message(enabled ? "Your support is completely optional." : "Online contributions are not available yet. FACHS is still free.");
+    if (!pending) message(enabled ? (data.testMode ? "Test checkout is available. No real money will be charged." : "Secure checkout by Razorpay · One-time payment") : "Payments are currently unavailable. Please check back later.");
     else message("A payment needs verification. Do not pay again; use Retry payment verification.");
     refresh();
   }).catch(() => { message(pending ? "Payment verification is pending. Use Retry payment verification." : "Unable to connect to payments. Refresh to try again."); refresh(); });
