@@ -3549,3 +3549,35 @@ html[data-theme="dark"] .hourly-active-inner {
 .workout-time-up-dialog p { color:var(--muted); }
 .workout-time-up-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:20px; }
 .workout-time-up-actions .btn { flex:1 1 150px; }
+
+
+/* Workout completion: compact, theme-aware support CTA. */
+#screen-workout .workout-day-complete-card,
+#screen-workout .workout-complete-card {
+  padding: 20px 16px;
+  margin-bottom: 16px;
+}
+#screen-workout .workout-day-complete-card h2 { font-size: clamp(22px, 5vw, 28px); }
+#screen-workout .workout-day-complete-mark { width: 48px; height: 48px; margin: 0 auto 12px; }
+#screen-workout .workout-support {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 6px; margin-top: 16px;
+}
+#screen-workout .workout-support-link,
+#screen-workout .workout-support-link:visited {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; max-width: 100%; box-sizing: border-box;
+  padding: 10px 20px; border: 1px solid #347553; border-radius: 12px;
+  background: #e5f5eb; color: #205b3b; font-size: 14px;
+  font-weight: 700; text-decoration: none;
+}
+#screen-workout .workout-support-link:hover { background: #d1eddd; }
+#screen-workout .workout-support-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+#screen-workout .workout-support .workout-support-caption {
+  margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4;
+}
+html[data-theme="dark"] #screen-workout .workout-support-link,
+html[data-theme="dark"] #screen-workout .workout-support-link:visited {
+  background: #234c39; border-color: #50876a; color: #b7f3d7;
+}
+html[data-theme="dark"] #screen-workout .workout-support-link:hover { background: #305e47; }
