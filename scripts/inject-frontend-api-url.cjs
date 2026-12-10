@@ -156,3 +156,97 @@ fs.writeFileSync(path.join(wellKnown, "ard.json"), JSON.stringify(ardManifest, n
 html = html.replace("</head>", '<link rel="ard" href="/.well-known/ard.json" />\n</head>');
 fs.writeFileSync(indexPath, html, "utf8");
 console.log("Prepared route-aware FACHS homepage and ARD manifest.");
+
+
+// Optimize only generated frontend output. The original source images and full
+// app stylesheet remain in the repository. If tooling is unavailable, publish
+// the previous working page rather than a partially optimized one.
+async function optimizeLandingAssets() {
+  const os = require("node:os");
+  const { execFileSync } = require("node:child_process");
+  const { createHash } = require("node:crypto");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fachs-assets-"));
+  const digest = data => createHash("sha256").update(data).digest("hex").slice(0, 12);
+  try {
+    execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", [
+      "install", "--prefix", tmp, "--no-save", "--no-package-lock", "--no-audit",
+      "--no-fund", "sharp@0.35.6", "clean-css@5.3.3", "purgecss@7.0.0"
+    ], { stdio: "inherit", timeout: 120000 });
+    const sharp = require(path.join(tmp, "node_modules", "sharp"));
+    const CleanCSS = require(path.join(tmp, "node_modules", "clean-css"));
+    const { PurgeCSS } = require(path.join(tmp, "node_modules", "purgecss"));
+    const assets = path.join(frontendDir, "assets");
+    const sourceGym = path.join(assets, "gym-intro.webp");
+    const sourceLogo = path.join(assets, "site-logo.png");
+
+    // Fingerprinted responsive images keep long-lived CDN caches safe.
+    async function variant(source, stem, width, quality, lossless = false) {
+      let pipeline = sharp(source).resize({ width, withoutEnlargement: true });
+      const result = await pipeline.webp(lossless ? { lossless: true, effort: 6 } : { quality, effort: 5 }).toBuffer({ resolveWithObject: true });
+      const name = stem + "-" + result.info.width + "-" + digest(result.data) + ".webp";
+      fs.writeFileSync(path.join(assets, name), result.data);
+      console.log("FACHS image " + name + ": " + result.data.length + " bytes");
+      return { url: "/assets/" + name, width: result.info.width };
+    }
+    const gym = await Promise.all([640, 960, 1280, 1536].map(w => variant(sourceGym, "gym-responsive", w, 76)));
+    const logos = await Promise.all([96, 192].map(w => variant(sourceLogo, "logo-responsive", w, 100, true)));
+    const srcset = list => [...new Map(list.map(x => [x.width, x])).values()].map(x => x.url + " " + x.width + "w").join(", ");
+    let page = fs.readFileSync(indexPath, "utf8");
+    const split = page.indexOf('<template id="fachs-app-shell">');
+    if (split < 0) throw new Error("Missing application template");
+    let publicPage = page.slice(0, split);
+    const privatePage = page.slice(split);
+    const gymSizes = "(max-width: 720px) calc(100vw - 36px), (max-width: 1000px) 45vw, 620px";
+    const beforeImages = publicPage;
+    publicPage = publicPage.replace(/<img src="assets\/gym-intro\.webp"([^>]*?)\/>/g, (_, attributes) =>
+      '<img src="' + gym[1].url + '" srcset="' + srcset(gym) + '" sizes="' + gymSizes + '"' + attributes + '/>');
+    publicPage = publicPage.replace(/<img src="assets\/site-logo\.png"([^>]*?)\/>/g, (_, attributes) => {
+      const width = Number(attributes.match(/\bwidth="(\d+)"/)?.[1] || 64);
+      return '<img src="' + logos[0].url + '" srcset="' + srcset(logos) + '" sizes="' + width + 'px"' + attributes + '/>';
+    });
+    if (publicPage === beforeImages || !publicPage.includes(gym[0].url) || !publicPage.includes(logos[0].url)) throw new Error("Image replacement failed");
+
+    // Purge only the ordinary public homepage. Preserve interactive state
+    // classes, consent UI, theme variants, and CSS variables/animations.
+    const cssPath = path.join(frontendDir, "styles.css");
+    const originalCss = fs.readFileSync(cssPath, "utf8");
+    const contents = [{ raw: publicPage, extension: "html" }, ...[
+      "landing-public.js", "analytics.js", "pricing-guesses.js", "hourly-active-users.js", "landing-bootstrap.js"
+    ].map(name => ({ raw: fs.readFileSync(path.join(frontendDir, name), "utf8"), extension: "js" }))];
+    const [purged] = await new PurgeCSS().purge({
+      content: contents,
+      css: [{ raw: originalCss }],
+      defaultExtractor: text => text.match(/[A-Za-z0-9_/-]+/g) || [],
+      safelist: { standard: ["html", "body", "active", "hidden", "dark", "light", /^is-/, /^fitos-consent/, /^fitos-cookie/], greedy: [/data-theme/, /aria-expanded/, /aria-pressed/] },
+      dynamicAttributes: ["data-theme", "aria-expanded", "aria-pressed", "aria-hidden", "data-view"],
+      fontFace: false, keyframes: false, variables: false
+    });
+    const minify = css => {
+      const output = new CleanCSS({ level: { 1: { all: false, removeWhitespace: true, specialComments: 0 } }, inline: ["none"] }).minify(css);
+      if (output.errors.length || !output.styles) throw new Error("CSS minification failed: " + output.errors.join("; "));
+      return output.styles;
+    };
+    const landingCss = minify(purged.css);
+    const fullCss = minify(originalCss);
+    for (const required of [".landing-hero", ".hero-scene", ".site-menu-toggle", ".theme-toggle", ".site-navigation", ".fitos-consent-banner", ".price-guess"]) {
+      if (originalCss.includes(required) && !landingCss.includes(required)) throw new Error("Missing public selector " + required);
+    }
+    if (landingCss.length >= fullCss.length) throw new Error("Landing stylesheet did not become smaller");
+    const publicCssName = "landing-" + digest(landingCss) + ".css";
+    const fullCssName = "app-" + digest(fullCss) + ".css";
+    fs.writeFileSync(path.join(frontendDir, publicCssName), landingCss);
+    fs.writeFileSync(path.join(frontendDir, fullCssName), fullCss);
+    // Start with the normal public stylesheet. Private routes immediately select
+    // the complete minified stylesheet before the application initializes.
+    publicPage = replaceRequired(publicPage, /<link rel="stylesheet" href="styles\.css[^"]*" \/>/,
+      '<link id="fachs-main-css" rel="stylesheet" href="/' + publicCssName + '" />\n<script>if (window.FACHS_FULL_APP) document.getElementById("fachs-main-css").href = "/' + fullCssName + '";</script>');
+    fs.writeFileSync(indexPath, publicPage + privatePage, "utf8");
+    console.log("FACHS CSS: " + originalCss.length + " original bytes; " + fullCss.length + " full minified bytes; " + landingCss.length + " public minified bytes");
+    console.log("FACHS responsive images and route-aware styles ready.");
+  } catch (error) {
+    console.warn("FACHS optional asset optimization skipped: " + error.message);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+optimizeLandingAssets().catch(error => console.warn("FACHS asset optimization skipped: " + error.message));
