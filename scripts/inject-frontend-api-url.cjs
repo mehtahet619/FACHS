@@ -170,7 +170,7 @@ async function optimizeLandingAssets() {
   try {
     execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", [
       "install", "--prefix", tmp, "--no-save", "--no-package-lock", "--no-audit",
-      "--no-fund", "sharp@0.35.6", "clean-css@5.3.3", "purgecss@7.0.0"
+      "--no-fund", "sharp@0.35.6", "clean-css@5.3.3", "purgecss@7.0.2"
     ], { stdio: "inherit", timeout: 120000 });
     const sharp = require(path.join(tmp, "node_modules", "sharp"));
     const CleanCSS = require(path.join(tmp, "node_modules", "clean-css"));
