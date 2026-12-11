@@ -982,7 +982,7 @@ function renderTodaySuccess(el, dashboard, plan, nutrition, gym, growImpact, gro
   const activePlanLabel = plan?.activePlan?.structureLabel || plan?.activePlan || null;
   const workoutName = dashboard?.todaysPlan?.focus || plan?.nextWorkout?.label || (plan?.cycleStatus === "COMPLETED" ? "Cycle complete" : "No active plan");
   const statusLabel = dashboard?.todaysPlan?.status === "completed" ? "Completed" : plan?.cycleStatus === "IN_PROGRESS" ? "In progress" : plan?.cycleStatus === "COMPLETED" ? "Cycle complete" : "Not started";
-  const nextWorkout = plan?.nextWorkout?.label || "No workout scheduled";
+  const nextWorkout = selectedWorkoutUnit(plan)?.label || (individualWorkoutOptions(plan).length ? "Choose a muscle" : "No workout scheduled");
   const recentlyTrained = plan?.recentlyTrainedMuscles?.[0]?.muscle || "No recent training";
   const unitCount = Array.isArray(plan?.units) ? plan.units.length : 0;
   const calories = nutrition?.totals?.calories;
@@ -1529,6 +1529,51 @@ function renderWorkoutScanButton() {
 /**
  * Render a circular progress indicator showing cycle completion status
  */
+function individualWorkoutOptions(plan) {
+  if (plan?.activePlan?.structureKey !== "INDIVIDUAL" || plan.cycleStatus !== "IN_PROGRESS" || !plan.nextWorkout) return [];
+  const remaining = (plan.remainingWorkouts || []).filter(unit => unit.status !== "COMPLETED");
+  const allowed = (plan.decision?.todayOptions || remaining).filter(unit => unit.status !== "COMPLETED");
+  // An existing generated session can only be resumed, not retargeted.
+  return remaining.filter(unit => allowed.some(option => option.key === unit.key));
+}
+
+const individualWorkoutSelections = new Map();
+function individualSelectionKey(plan) {
+  return "fachs-next-muscle:" + plan.cycleId + ":" + plan.currentIndex;
+}
+function selectedWorkoutUnit(plan) {
+  const options = individualWorkoutOptions(plan);
+  if (!options.length) return plan?.nextWorkout || null;
+  const key = individualSelectionKey(plan);
+  let selected = individualWorkoutSelections.get(key);
+  if (!selected) { try { selected = localStorage.getItem(key); } catch {} }
+  return options.find(unit => unit.key === selected) || null;
+}
+function wireIndividualWorkoutChoice(plan, parent) {
+  const options = individualWorkoutOptions(plan);
+  const buttons = [...parent.querySelectorAll("#workout-muscle-choices button[data-unit-key]")];
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      const unit = options.find(option => option.key === button.dataset.unitKey);
+      if (!unit) return;
+      const key = individualSelectionKey(plan);
+      individualWorkoutSelections.set(key, unit.key);
+      try { localStorage.setItem(key, unit.key); } catch {}
+      for (const chip of buttons) {
+        const active = chip.dataset.unitKey === unit.key;
+        chip.classList.toggle("active", active);
+        chip.setAttribute("aria-pressed", String(active));
+      }
+      const focus = parent.querySelector("#workout-selected-focus");
+      const targets = parent.querySelector("#workout-selected-targets");
+      const progress = parent.querySelector(".circular-progress-label");
+      if (focus) focus.textContent = unit.label;
+      if (targets) targets.textContent = "Target muscles: " + unit.muscles.join(", ");
+      if (progress) progress.textContent = unit.label;
+    });
+  }
+}
+
 function renderCircularProgress(plan) {
   if (!plan?.units || plan.units.length === 0) return "";
   
@@ -1544,7 +1589,7 @@ function renderCircularProgress(plan) {
   const dashOffset = circumference * (1 - progressPercent / 100);
   
   const currentUnit = plan.units[currentIndex];
-  const currentLabel = currentUnit ? currentUnit.label : (isComplete ? "Complete" : "Ready");
+  const currentLabel = individualWorkoutOptions(plan).length ? (selectedWorkoutUnit(plan)?.label || "Choose muscle") : (currentUnit ? currentUnit.label : (isComplete ? "Complete" : "Ready"));
   
   return `
     <div class="circular-progress-container" style="text-align: center; margin-bottom: 16px;">
@@ -1644,21 +1689,20 @@ function renderActivePlanCard(plan) {
   const completedList = plan.completedUnits?.length
     ? `<div class="card-sub">Completed: ${plan.completedUnits.map((u) => u.label).join(" · ")}</div>`
     : "";
-  const canChooseMuscle = plan.activePlan?.structureKey === "INDIVIDUAL" && !plan.dailyWorkoutLocked && !cycleDone && Boolean(nextWod);
-  const muscleOptions = canChooseMuscle
-    ? (plan.decision?.todayOptions || plan.remainingWorkouts || []).filter((unit) => unit.status !== "COMPLETED")
-    : [];
+  const muscleOptions = individualWorkoutOptions(plan);
+  const canChooseMuscle = muscleOptions.length > 0;
+  const chosenUnit = selectedWorkoutUnit(plan);
   const remainingList = muscleOptions.length
-    ? `<div class="card-sub" style="margin-bottom:8px;"><strong>Choose today's muscle</strong> · ${muscleOptions.length} left to train</div>
+    ? `<div class="card-sub" style="margin-bottom:8px;"><strong>${plan.dailyWorkoutLocked ? "Choose your next muscle" : "Choose today\u0027s muscle"}</strong> · ${muscleOptions.length} left to train</div>
        <div class="chip-group" id="workout-muscle-choices" role="group" aria-label="Remaining muscles">
-         ${muscleOptions.map((unit) => `<button type="button" class="chip ${unit.key === nextWod.key ? "active" : ""}" data-unit-key="${escapeWorkoutText(unit.key)}" aria-pressed="${unit.key === nextWod.key}">${escapeWorkoutText(unit.label)}</button>`).join("")}
+         ${muscleOptions.map((unit) => `<button type="button" class="chip ${unit.key === chosenUnit?.key ? "active" : ""}" data-unit-key="${escapeWorkoutText(unit.key)}" aria-pressed="${unit.key === chosenUnit?.key}">${escapeWorkoutText(unit.label)}</button>`).join("")}
        </div><div class="card-sub" style="margin-top:8px;">Tap any remaining muscle. Completed muscles stay locked until the cycle ends.</div>`
     : plan.remainingWorkouts?.length
       ? `<div class="card-sub">Remaining workouts: ${plan.remainingWorkouts.map((u) => u.label).join(" · ")}</div>`
       : `<div class="card-sub">Remaining workouts: none</div>`;
   const nextLine = nextWod
-    ? `<div class="workout-next-plan-title">${canChooseMuscle ? "Selected workout" : "Next workout"}: <strong id="workout-selected-focus">${nextWod.label}</strong></div>
-       <div class="card-sub" id="workout-selected-targets">Target muscles: ${nextWod.muscles.join(", ")}</div>`
+    ? `<div class="workout-next-plan-title">${canChooseMuscle && !plan.dailyWorkoutLocked ? "Selected workout" : "Next workout"}: <strong id="workout-selected-focus">${escapeWorkoutText(chosenUnit?.label || "Not selected")}</strong></div>
+       <div class="card-sub" id="workout-selected-targets">Target muscles: ${chosenUnit ? escapeWorkoutText(chosenUnit.muscles.join(", ")) : "Choose a remaining muscle"}</div>`
     : `<div class="workout-next-plan-title">Next workout: <strong>new cycle</strong></div>
        <div class="card-sub">Plan switching unlocked</div>`;
 
@@ -1699,7 +1743,7 @@ async function renderGenerateWorkoutPrompt(plan) {
       <section class="card workout-day-complete-card">
         <div class="workout-day-complete-mark">✓</div>
         <h2>Workout complete!</h2>
-        <p class="card-sub">Great work today. Your next session is saved and ready for tomorrow.</p><div class="workout-support"><a class="workout-support-link" href="/sponsor.html">♡ Support FACHS</a><p class="workout-support-caption">Help us keep FACHS free.</p></div>
+        <p class="card-sub">${individualWorkoutOptions(plan).length ? "Great work today. Choose your next muscle now. Another workout cannot be started until the daily limit resets." : "Great work today. Your next session will be available when the daily limit resets."}</p><div class="workout-support"><a class="workout-support-link" href="/sponsor.html">♡ Support FACHS</a><p class="workout-support-caption">Help us keep FACHS free.</p></div>
       </section>`;
     if (plan?.activePlan) wirePlanActions(plan);
     return;
@@ -1748,29 +1792,7 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   buildButton.className = "btn btn-primary";
   buildButton.textContent = "Build today's workout";
   card.append(heading, description, durationField, feedback, buildButton);
-  let selectedUnit = plan.nextWorkout;
   const muscleButtons = [...parent.querySelectorAll("#workout-muscle-choices button[data-unit-key]")];
-  const options = plan.decision?.todayOptions || plan.remainingWorkouts || [];
-  function selectMuscle(unit) {
-    selectedUnit = unit;
-    for (const button of muscleButtons) {
-      const active = button.dataset.unitKey === unit.key;
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-pressed", String(active));
-    }
-    const focus = parent.querySelector("#workout-selected-focus");
-    const targets = parent.querySelector("#workout-selected-targets");
-    const progressLabel = parent.querySelector(".circular-progress-label");
-    if (focus) focus.textContent = unit.label;
-    if (targets) targets.textContent = "Target muscles: " + unit.muscles.join(", ");
-    if (progressLabel) progressLabel.textContent = unit.label;
-  }
-  for (const button of muscleButtons) {
-    button.addEventListener("click", () => {
-      const unit = options.find((option) => option.key === button.dataset.unitKey && option.status !== "COMPLETED");
-      if (unit) selectMuscle(unit);
-    });
-  }
   parent.appendChild(card);
 
   let gymProfile;
@@ -1800,6 +1822,12 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   card.insertBefore(equipmentSummary, durationField);
 
   buildButton.addEventListener("click", async () => {
+    const selectedUnit = selectedWorkoutUnit(plan);
+    if (!selectedUnit) {
+      feedback.className = "banner banner-error";
+      feedback.textContent = "Choose a remaining muscle before building your workout.";
+      return;
+    }
     if (!isWorkoutDurationValid(durationInput)) {
       showWorkoutDurationError(durationInput, feedback);
       return;
@@ -1878,6 +1906,7 @@ function wirePlanSelection() {
 }
 
 function wirePlanActions(plan) {
+  wireIndividualWorkoutChoice(plan, $("workout-content"));
   const restartBtn = $("start-new-cycle-btn");
   if (restartBtn) {
     restartBtn.addEventListener("click", async () => {
@@ -3664,7 +3693,7 @@ function renderGymTour(equipment, plan, savedProfile) {
 function renderGymScan(equipment, plan) {
   const el = $("gym-scan-content");
   const hasActivePlan = plan?.activePlan;
-  const nextWorkout = plan?.nextWorkout?.label || null;
+  const nextWorkout = selectedWorkoutUnit(plan)?.label || (individualWorkoutOptions(plan).length ? "Choose a muscle" : null);
   
   const equipmentHtml = equipment
     .filter(eq => eq.name !== "No Equipment")
