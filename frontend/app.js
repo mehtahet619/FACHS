@@ -194,7 +194,7 @@ function navigate(path, replace = false) {
   void routeCurrent();
 }
 function clearProtectedContent() {
-  ["today-content", "workout-content", "diet-content", "gym-content", "gym-scan-content"].forEach((id) => { const el = $(id); if (el) el.replaceChildren(); });
+  ["today-content", "workout-content", "diet-content", "gym-content", "gym-scan-content", "friends-content"].forEach((id) => { const el = $(id); if (el) el.replaceChildren(); });
   $("main-app").hidden = true; $("main-app").style.display = "none";
   $("bottom-nav").hidden = true; $("bottom-nav").style.display = "none";
 }

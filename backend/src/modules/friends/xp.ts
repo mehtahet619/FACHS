@@ -7,6 +7,7 @@ const IST = "Asia/Kolkata";
 export interface MemberXp {
   workouts: number;
   consistencyBonusDays: number;
+  currentStreak: number;
   xp: number;
 }
 
@@ -31,19 +32,28 @@ function dayNumber(key: string): number {
 }
 
 /** Pure XP calculation: the single definition used everywhere on the server. */
-export function computeXp(completedAtValues: string[]): MemberXp {
+export function computeXp(completedAtValues: string[], today = new Date()): MemberXp {
   const days = [...new Set(
     completedAtValues.map(indiaDateKey).filter((v): v is string => Boolean(v))
   )].sort((a, b) => dayNumber(a) - dayNumber(b));
 
   let consistencyBonusDays = 0;
+  let trailingRun = days.length ? 1 : 0;
   for (let i = 1; i < days.length; i += 1) {
-    if (dayNumber(days[i]) - dayNumber(days[i - 1]) === 1) consistencyBonusDays += 1;
+    if (dayNumber(days[i]) - dayNumber(days[i - 1]) === 1) {
+      consistencyBonusDays += 1;
+      trailingRun += 1;
+    } else {
+      trailingRun = 1;
+    }
   }
+  const lastDay = days[days.length - 1];
+  const daysSinceLast = lastDay ? dayNumber(indiaDateKey(today.toISOString())!) - dayNumber(lastDay) : Infinity;
   const workouts = completedAtValues.length;
   return {
     workouts,
     consistencyBonusDays,
+    currentStreak: daysSinceLast === 0 || daysSinceLast === 1 ? trailingRun : 0,
     xp: workouts * XP_PER_WORKOUT + consistencyBonusDays * XP_PER_CONSECUTIVE_DAY,
   };
 }
