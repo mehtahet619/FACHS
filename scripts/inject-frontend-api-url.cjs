@@ -128,7 +128,12 @@ const common = tags.filter(tag => publicNames.has(tag[1].split("?")[0]));
 const full = tags.filter(tag => !publicNames.has(tag[1].split("?")[0]));
 if (common.length !== publicNames.size) throw new Error("Missing FACHS public dependency");
 full.sort((a,b) => Number(a[2].includes("defer")) - Number(b[2].includes("defer")));
-const fullScripts = full.map(tag => ({ src: tag[1], integrity: tag[2].match(/integrity="([^"]+)"/)?.[1] || "" }));
+// Cache-bust the authenticated application whenever its actual content changes.
+const appVersion = require("node:crypto").createHash("sha256").update(appSource).digest("hex").slice(0,12);
+const fullScripts = full.map(tag => ({
+  src: tag[1].split("?")[0] === "app.js" ? "/app.js?v=" + appVersion : tag[1],
+  integrity: tag[2].match(/integrity="([^"]+)"/)?.[1] || "",
+}));
 const version = require("node:crypto").createHash("sha256").update(publicJs).update(JSON.stringify(fullScripts)).digest("hex").slice(0,12);
 const bootstrap = '(() => {\n' +
   'const video = document.querySelector("[data-fachs-video]");\n' +

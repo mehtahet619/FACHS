@@ -1644,13 +1644,21 @@ function renderActivePlanCard(plan) {
   const completedList = plan.completedUnits?.length
     ? `<div class="card-sub">Completed: ${plan.completedUnits.map((u) => u.label).join(" · ")}</div>`
     : "";
-  const remainingList = plan.remainingWorkouts?.length
-    ? `<div class="card-sub">Remaining workouts: ${plan.remainingWorkouts.map((u) => u.label).join(" · ")}</div>`
-    : `<div class="card-sub">Remaining workouts: none</div>`;
-  const canChooseMuscle = plan.activePlan?.structureKey === "INDIVIDUAL" && !plan.dailyWorkoutLocked && !cycleDone;
+  const canChooseMuscle = plan.activePlan?.structureKey === "INDIVIDUAL" && !plan.dailyWorkoutLocked && !cycleDone && Boolean(nextWod);
+  const muscleOptions = canChooseMuscle
+    ? (plan.decision?.todayOptions || plan.remainingWorkouts || []).filter((unit) => unit.status !== "COMPLETED")
+    : [];
+  const remainingList = muscleOptions.length
+    ? `<div class="card-sub" style="margin-bottom:8px;"><strong>Choose today's muscle</strong> · ${muscleOptions.length} left to train</div>
+       <div class="chip-group" id="workout-muscle-choices" role="group" aria-label="Remaining muscles">
+         ${muscleOptions.map((unit) => `<button type="button" class="chip ${unit.key === nextWod.key ? "active" : ""}" data-unit-key="${escapeWorkoutText(unit.key)}" aria-pressed="${unit.key === nextWod.key}">${escapeWorkoutText(unit.label)}</button>`).join("")}
+       </div><div class="card-sub" style="margin-top:8px;">Tap any remaining muscle. Completed muscles stay locked until the cycle ends.</div>`
+    : plan.remainingWorkouts?.length
+      ? `<div class="card-sub">Remaining workouts: ${plan.remainingWorkouts.map((u) => u.label).join(" · ")}</div>`
+      : `<div class="card-sub">Remaining workouts: none</div>`;
   const nextLine = nextWod
-    ? `<div class="workout-next-plan-title">${canChooseMuscle ? "Suggested workout" : "Next workout"}: <strong>${nextWod.label}</strong></div>
-       <div class="card-sub">Target muscles: ${nextWod.muscles.join(", ")}</div>`
+    ? `<div class="workout-next-plan-title">${canChooseMuscle ? "Selected workout" : "Next workout"}: <strong id="workout-selected-focus">${nextWod.label}</strong></div>
+       <div class="card-sub" id="workout-selected-targets">Target muscles: ${nextWod.muscles.join(", ")}</div>`
     : `<div class="workout-next-plan-title">Next workout: <strong>new cycle</strong></div>
        <div class="card-sub">Plan switching unlocked</div>`;
 
@@ -1741,31 +1749,27 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   buildButton.textContent = "Build today's workout";
   card.append(heading, description, durationField, feedback, buildButton);
   let selectedUnit = plan.nextWorkout;
-  let muscleSelect;
-  if (plan.activePlan?.structureKey === "INDIVIDUAL") {
-    const options = (plan.decision?.todayOptions || plan.remainingWorkouts || []).filter((unit) => unit.status !== "COMPLETED");
-    if (options.length) {
-      const field = document.createElement("div");
-      field.className = "field";
-      const label = document.createElement("label");
-      label.htmlFor = "workout-muscle-choice";
-      label.textContent = "Choose today's muscle (remaining in this cycle)";
-      muscleSelect = document.createElement("select");
-      muscleSelect.id = "workout-muscle-choice";
-      for (const unit of options) {
-        const option = document.createElement("option");
-        option.value = unit.key;
-        option.textContent = unit.label;
-        muscleSelect.appendChild(option);
-      }
-      if (options.some((unit) => unit.key === selectedUnit.key)) muscleSelect.value = selectedUnit.key;
-      selectedUnit = options.find((unit) => unit.key === muscleSelect.value) || options[0];
-      muscleSelect.addEventListener("change", () => {
-        selectedUnit = options.find((unit) => unit.key === muscleSelect.value) || options[0];
-      });
-      field.append(label, muscleSelect);
-      card.insertBefore(field, durationField);
+  const muscleButtons = [...parent.querySelectorAll("#workout-muscle-choices button[data-unit-key]")];
+  const options = plan.decision?.todayOptions || plan.remainingWorkouts || [];
+  function selectMuscle(unit) {
+    selectedUnit = unit;
+    for (const button of muscleButtons) {
+      const active = button.dataset.unitKey === unit.key;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
     }
+    const focus = parent.querySelector("#workout-selected-focus");
+    const targets = parent.querySelector("#workout-selected-targets");
+    const progressLabel = parent.querySelector(".circular-progress-label");
+    if (focus) focus.textContent = unit.label;
+    if (targets) targets.textContent = "Target muscles: " + unit.muscles.join(", ");
+    if (progressLabel) progressLabel.textContent = unit.label;
+  }
+  for (const button of muscleButtons) {
+    button.addEventListener("click", () => {
+      const unit = options.find((option) => option.key === button.dataset.unitKey && option.status !== "COMPLETED");
+      if (unit) selectMuscle(unit);
+    });
   }
   parent.appendChild(card);
 
@@ -1801,7 +1805,7 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
       return;
     }
     buildButton.disabled = true;
-    if (muscleSelect) muscleSelect.disabled = true;
+    muscleButtons.forEach((button) => { button.disabled = true; });
     buildButton.textContent = "Building your workout...";
     feedback.className = "";
     feedback.textContent = "";
@@ -1821,7 +1825,7 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
       feedback.className = "banner banner-error";
       feedback.textContent = error.message || "Could not build today's workout.";
       buildButton.disabled = false;
-      if (muscleSelect) muscleSelect.disabled = false;
+      muscleButtons.forEach((button) => { button.disabled = false; });
       buildButton.textContent = "Build today's workout";
       if (error?.status === 429 || error?.code === "DAILY_WORKOUT_LIMIT_REACHED") {
         feedback.textContent = "You've completed today's workout. Please come back tomorrow.";
