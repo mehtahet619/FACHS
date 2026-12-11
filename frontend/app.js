@@ -143,6 +143,7 @@ const publicSiteUrl = window.PUBLIC_SITE_URL || "https://adaptive-fit-web.onrend
     if (!code || !/^[a-f0-9]{36}$/i.test(code)) return;
     sessionStorage.setItem("fitos_pending_invite", code);
     sessionStorage.setItem("fitos_open_rewards_after_invite", "1");
+    if (["/login", "/register"].includes(location.pathname)) return;
     params.delete("invite");
     const query = params.toString();
     history.replaceState(history.state, "", location.pathname + (query ? "?" + query : "") + location.hash);
@@ -189,8 +190,15 @@ function trackMarketingEvent(eventName, placement) {
   window.dispatchEvent(new CustomEvent("fitos:conversion", { detail: { eventName, placement } }));
 }
 function normalizePath(path) { return path.length > 1 ? path.replace(/\/$/, "") : path; }
+// Keep the invitation usable when someone moves the sign-in page from a chat browser to their normal browser.
+function authPathWithInvite(path) {
+  if (path !== "/login" && path !== "/register") return path;
+  const code = sessionStorage.getItem("fitos_pending_invite");
+  return code ? path + "?invite=" + encodeURIComponent(code) : path;
+}
 function navigate(path, replace = false) {
-  if (replace) history.replaceState({}, "", path); else if (location.pathname !== path) history.pushState({}, "", path);
+  const url = authPathWithInvite(path);
+  if (replace) history.replaceState({}, "", url); else if (location.pathname !== path) history.pushState({}, "", url);
   void routeCurrent();
 }
 function clearProtectedContent() {
@@ -332,6 +340,10 @@ async function routeCurrent() {
       navigate("/friends", true);
       return;
     }
+    if (AuthState.status === "UNAUTHENTICATED" && sessionStorage.getItem("fitos_pending_invite")) {
+      navigate("/login", true);
+      return;
+    }
     // The marketing homepage remains public for ordinary visits.
     showScreen("screen-landing");
     return;
@@ -380,6 +392,7 @@ window.addEventListener("pageshow", (event) => { if (event.persisted) { AuthStat
 
 function updateAuthMode() {
   const register = State.isRegisterMode;
+  $("auth-invite-note").hidden = !sessionStorage.getItem("fitos_pending_invite");
   $("auth-title").textContent = register ? "Create your account" : "Welcome back";
   $("auth-submit").textContent = register ? "Sign up" : "Log in";
   $("auth-toggle").textContent = register ? "Already have an account? Log in" : "New here? Create an account";
@@ -545,7 +558,7 @@ async function keepIntroVisible() {
 $("auth-toggle").addEventListener("click", () => {
   State.isRegisterMode = !State.isRegisterMode;
   updateAuthMode();
-  history.replaceState({}, "", State.isRegisterMode ? "/register" : "/login");
+  history.replaceState({}, "", authPathWithInvite(State.isRegisterMode ? "/register" : "/login"));
 });
 
 $("auth-submit").addEventListener("click", async () => {

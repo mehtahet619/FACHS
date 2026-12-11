@@ -2189,6 +2189,11 @@ body.gym-choice-open { overflow: hidden; }
 .fitos-friend-stats{display:flex;flex-direction:column;gap:5px;margin-top:10px;padding-top:10px;border-top:1px solid #edf0ec;color:#748078;font-size:12px}
 .fitos-friend-stats strong{color:#286b52;font-size:16px;font-weight:850;font-variant-numeric:tabular-nums}
 .fitos-friends-empty{grid-column:1/-1;padding:18px;border:1px dashed #cbd8cf;border-radius:16px;background:#fff;color:#68766e;font-size:14px;line-height:1.5}
+.fitos-add-friend { margin-top: 14px; }
+.fitos-add-friend summary { cursor: pointer; font-weight: 700; }
+.fitos-add-friend form { display: grid; gap: 8px; margin-top: 12px; }
+.fitos-add-friend button { justify-self: start; }
+.fitos-add-friend [role="status"]:empty { display: none; }
 @media(max-width:360px){.fitos-friend-grid{grid-template-columns:1fr}.fitos-friend-card{padding:16px}}
 
 /* Saved profile fields stay visibly read-only until Edit profile is selected. */

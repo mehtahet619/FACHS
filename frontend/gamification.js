@@ -10,12 +10,12 @@
     return !document.hidden && document.getElementById("screen-friends")?.classList.contains("active");
   }
 
-  function updateXpDisplay(xp, currentStreak) {
+  function updateXpDisplay(xp, currentStreak, rank) {
     const card = document.getElementById("fitos-gamification-card");
     const level = Math.floor(xp / XP_PER_LEVEL) + 1;
     const progress = xp % XP_PER_LEVEL;
     card.querySelector("#fitos-gamification-xp").textContent = xp.toLocaleString() + " XP";
-    card.querySelector("#fitos-gamification-level").textContent = "Level " + level;
+    card.querySelector("#fitos-gamification-level").textContent = "Level " + level + " · Rank #" + rank;
     card.querySelector("#fitos-gamification-progress").style.width = (progress / XP_PER_LEVEL * 100) + "%";
     card.querySelector("#fitos-gamification-next").textContent = (XP_PER_LEVEL - progress) + " XP to next level";
     card.querySelector("#fitos-gamification-workouts").textContent =
@@ -29,12 +29,6 @@
     if (!rows) return data;
     rows.replaceChildren();
     rows.className = "fitos-friend-grid";
-    if (!members.length) {
-      const empty = document.createElement("div");
-      empty.className = "fitos-friends-empty";
-      empty.textContent = "No leaderboard entries yet. Invite a friend to start comparing workouts.";
-      rows.appendChild(empty);
-    }
     members.forEach((member, index) => {
       const item = document.createElement("article");
       item.className = "fitos-friend-card" + (member.isYou ? " is-you" : "");
@@ -58,6 +52,12 @@
       item.append(top, name, stats);
       rows.appendChild(item);
     });
+    if (!members.some(member => !member.isYou)) {
+      const empty = document.createElement("div");
+      empty.className = "fitos-friends-empty";
+      empty.textContent = "No friends linked yet. Share your invite, or add a friend using their link.";
+      rows.appendChild(empty);
+    }
     return data;
   }
 
@@ -77,9 +77,10 @@
       if (pending) {
         try {
           await Api.post("/friends/accept-invite", { code: pending });
+          inviteMessage = "Friend connected.";
         } catch (error) {
           if (![400, 404, 409].includes(error.status)) throw error;
-          inviteMessage = error.status === 409 ? "This friend link is already connected." : "This friend invite link is invalid or no longer available.";
+          inviteMessage = error.message || "This friend invite could not be accepted.";
         }
         if (!isCurrent()) return;
         if (sessionStorage.getItem("fitos_pending_invite") === pending) sessionStorage.removeItem("fitos_pending_invite");
@@ -94,7 +95,10 @@
 
       // Paint both views together from the same completed-workout snapshot.
       renderLeaderboard(board, document.getElementById("fitos-private-friend-rows"));
-      updateXpDisplay(own.xp, board.currentStreak);
+      updateXpDisplay(own.xp, board.currentStreak, board.members.indexOf(own) + 1);
+      const shareButton = document.getElementById("fitos-gamification-share");
+      shareButton.dataset.inviteUrl = board.inviteUrl || "";
+      shareButton.disabled = !board.inviteUrl;
       document.getElementById("fitos-gamification-status").textContent = inviteMessage;
     } catch (error) {
       if (!isCurrent()) return;
@@ -127,7 +131,7 @@
         <div class="fitos-gamification-invite">
           <div class="fitos-gamification-invite-copy">Akele hi aage badh gaya? Apne doston ko bhi saath le chalo.</div>
           <div class="fitos-gamification-friends" aria-hidden="true"><span></span><span></span><span></span></div>
-          <button type="button" class="fitos-gamification-share" id="fitos-gamification-share">Invite friends</button>
+          <button type="button" class="fitos-gamification-share" id="fitos-gamification-share" disabled>Invite friends</button>
         </div>
       </div>
       <div class="fitos-gamification-track"><span id="fitos-gamification-progress"></span></div>
@@ -154,35 +158,73 @@
     rows.id = "fitos-private-friend-rows";
     rows.textContent = "Loading private leaderboard…";
     board.appendChild(rows);
+    const addFriend = document.createElement("details");
+    addFriend.className = "fitos-add-friend";
+    addFriend.innerHTML = `
+      <summary>Add a friend by invite link</summary>
+      <form>
+        <label for="fitos-friend-link">Your friend's invite link</label>
+        <input id="fitos-friend-link" name="invite" required autocomplete="off" spellcheck="false" placeholder="Paste the FACHS invite link">
+        <button class="btn btn-mint" type="submit">Add friend</button>
+        <p role="status"></p>
+      </form>`;
+    board.appendChild(addFriend);
     host.appendChild(board);
 
-    document.getElementById("fitos-gamification-share").addEventListener("click", async () => {
-      const generation = window.AuthState.generation;
-      let inviteUrl;
-      const message = SHARE_TEXT;
-      const button = document.getElementById("fitos-gamification-share");
-      try {
-        const data = await Api.get("/friends/leaderboard");
-        if (window.AuthState.generation !== generation || !button.isConnected) return;
-        if (!data?.inviteUrl) throw new Error("The server did not return your permanent invite link.");
-        inviteUrl = data.inviteUrl;
-      } catch (error) {
-        const status = document.getElementById("fitos-gamification-status");
-        if (status) status.textContent = "Your unique invite link could not be loaded. Please try again.";
-        console.warn("[FACHS] Invite link unavailable", error);
+    const form = addFriend.querySelector("form");
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const input = form.elements.namedItem("invite");
+      const message = form.querySelector("[role=status]");
+      let code = input.value.trim();
+      if (!/^[a-f0-9]{36}$/i.test(code)) {
+        try {
+          const url = new URL(code);
+          const hosts = ["fachs.fit", "www.fachs.fit", "adaptive-fit-web.onrender.com", location.hostname];
+          code = hosts.includes(url.hostname) ? url.searchParams.get("invite") || "" : "";
+        } catch { code = ""; }
+      }
+      if (!/^[a-f0-9]{36}$/i.test(code)) {
+        message.textContent = "Paste the invite link from your friend’s FACHS Rewards screen.";
         return;
       }
+      const submit = form.querySelector("button");
+      submit.disabled = true;
+      message.textContent = "Connecting…";
       try {
-        if (navigator.share) await navigator.share({ title: "FACHS", text: message, url: inviteUrl });
-        else if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(message + "\n" + inviteUrl);
-          button.textContent = "Copied!";
-        } else {
-          window.prompt("Copy your invite:", message + "\n" + inviteUrl);
-        }
+        await Api.post("/friends/accept-invite", { code });
+        if (!form.isConnected) return;
+        message.textContent = "Friend connected.";
+        input.value = "";
+        openFriends();
       } catch (error) {
-        if (error?.name !== "AbortError") console.warn("[FACHS] Share unavailable.", error);
+        message.textContent = error.message || "Could not connect this friend. Try again.";
+      } finally {
+        submit.disabled = false;
       }
+    });
+
+    const shareButton = document.getElementById("fitos-gamification-share");
+    shareButton.addEventListener("click", async () => {
+      const inviteUrl = shareButton.dataset.inviteUrl;
+      if (!inviteUrl) return;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: "FACHS", text: SHARE_TEXT, url: inviteUrl });
+          return;
+        } catch (error) {
+          if (error?.name === "AbortError" || !shareButton.isConnected) return;
+        }
+      }
+      const text = SHARE_TEXT + "\n" + inviteUrl;
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          shareButton.textContent = "Copied!";
+          return;
+        } catch { /* Fall back to a selectable invite link. */ }
+      }
+      window.prompt("Copy your invite:", text);
     });
   }
 

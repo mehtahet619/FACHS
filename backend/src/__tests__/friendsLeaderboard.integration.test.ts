@@ -59,6 +59,16 @@ it("shows the same lifetime XP to both linked accounts after a workout completes
     expect((await request("unlinked", "/leaderboard")).members).toEqual([
       expect.objectContaining({ id: "unlinked", xp: 0, isYou: true }),
     ]);
+
+    // A legacy invite may arrive after the API has already served its first leaderboard.
+    await db.run("INSERT INTO UserFriendInvite (id, inviterUserId, invitedUserId, createdAt) VALUES (?, ?, ?, ?)", "legacy", "unlinked", "a", now);
+    const restored = await request("a", "/leaderboard");
+    expect(restored.members.map((m: { id: string; xp: number }) => [m.id, m.xp])).toEqual([
+      ["a", 1125], ["b", 100], ["unlinked", 0],
+    ]);
+    const legacyViewer = await request("unlinked", "/leaderboard");
+    expect(legacyViewer.members.map((m: { id: string }) => m.id)).toEqual(["a", "unlinked"]);
+    expect(await request("unlinked", "/accept-invite", { code: invite.inviteCode })).toMatchObject({ alreadyLinked: true });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     vi.unstubAllEnvs();
