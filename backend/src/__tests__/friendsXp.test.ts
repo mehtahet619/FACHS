@@ -30,6 +30,15 @@ describe("leaderboard XP", () => {
     expect(computeXp(["2026-10-01T17:00:00Z", "2026-10-01T19:00:00Z"]).consistencyBonusDays).toBe(1);
   });
 
+  it("keeps the streak through the following IST day without changing lifetime XP", () => {
+    const workouts = ["2026-10-01T19:00:00Z", "2026-10-02T19:00:00Z"];
+    const yesterday = computeXp(workouts, new Date("2026-10-04T18:29:59Z"));
+    const expired = computeXp(workouts, new Date("2026-10-04T18:30:00Z"));
+    expect(yesterday.currentStreak).toBe(2);
+    expect(expired.currentStreak).toBe(0);
+    expect(expired.xp).toBe(yesterday.xp);
+  });
+
   it("scopes XP per user from one query and returns 0 for users with no workouts", async () => {
     const fake = {
       all: async (_sql: string, ...params: unknown[]) => {

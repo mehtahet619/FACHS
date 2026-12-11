@@ -12,15 +12,6 @@ let ready: Promise<void> | undefined;
 async function ensureTables() {
   if (!ready) ready = (async () => {
     await db.exec(`CREATE TABLE IF NOT EXISTS UserInviteCode (id VARCHAR(36) PRIMARY KEY, userId VARCHAR(255) NOT NULL UNIQUE, code VARCHAR(64) NOT NULL UNIQUE, createdAt VARCHAR(40) NOT NULL)`);
-    // Persist the exact shareable identity shown to friends. The invite code is
-    // stable per owner; name and XP are refreshed from the shared database.
-    await db.exec(`CREATE TABLE IF NOT EXISTS UserSharedProfile (
-      userId VARCHAR(255) PRIMARY KEY,
-      name VARCHAR(255) NOT NULL,
-      xp INTEGER NOT NULL DEFAULT 0,
-      inviteCode VARCHAR(64) NOT NULL UNIQUE,
-      updatedAt VARCHAR(40) NOT NULL
-    )`);
     // Keep the old table readable so existing one-to-one invite links can be
     // copied forward without losing any established friendships.
     await db.exec(`CREATE TABLE IF NOT EXISTS UserFriendInvite (id VARCHAR(36) PRIMARY KEY, inviterUserId VARCHAR(255) NOT NULL, invitedUserId VARCHAR(255) NOT NULL UNIQUE, createdAt VARCHAR(40) NOT NULL, UNIQUE(inviterUserId, invitedUserId))`);
@@ -28,11 +19,11 @@ async function ensureTables() {
     // duplicate rows regardless of which friend opened the other's invite.
     await db.exec(`CREATE TABLE IF NOT EXISTS UserFriendship (id VARCHAR(36) PRIMARY KEY, userAId VARCHAR(255) NOT NULL, userBId VARCHAR(255) NOT NULL, createdAt VARCHAR(40) NOT NULL, UNIQUE(userAId, userBId))`);
 
-    const legacyLinks = await db.all<{ inviterUserId: string; invitedUserId: string; createdAt: string }>(
-      "SELECT inviterUserId, invitedUserId, createdAt FROM UserFriendInvite"
+    const legacyLinks = await db.all<{ inviter: string; invited: string; createdAt: string }>(
+      "SELECT inviterUserId AS inviter, invitedUserId AS invited, createdAt FROM UserFriendInvite"
     );
     for (const link of legacyLinks) {
-      const pair = canonicalFriendPair(link.inviterUserId, link.invitedUserId);
+      const pair = canonicalFriendPair(link.inviter, link.invited);
       if (!pair) continue;
       const exists = await db.get<{ id: string }>(
         "SELECT id FROM UserFriendship WHERE userAId=? AND userBId=?",
@@ -70,84 +61,36 @@ friendsRouter.get("/leaderboard", async (req: AuthedRequest, res) => {
   const userId = req.userId!;
   const code = await inviteCode(userId);
 
-  // Include every friendship in either direction so both accounts see each other.
-  const links = await db.all<{ otherId: string }>(
-    `SELECT userBId AS otherId FROM UserFriendship WHERE userAId = ?
-     UNION
-     SELECT userAId AS otherId FROM UserFriendship WHERE userBId = ?`,
-    userId, userId
+  const users = await db.all<{ id: string; name: string | null; code: string | null }>(
+    `SELECT u.id, u.name, c.code FROM "User" u
+     LEFT JOIN UserInviteCode c ON c.userId = u.id
+     WHERE u.id = ? OR u.id IN (
+       SELECT userBId FROM UserFriendship WHERE userAId = ?
+       UNION ALL SELECT userAId FROM UserFriendship WHERE userBId = ?
+     )`,
+    userId, userId, userId
   );
-  const memberIds = [userId, ...new Set(links.map((l) => l.otherId).filter((id) => id !== userId))];
-
-  const users = await db.all<{ id: string; name: string | null }>(
-    `SELECT id, name FROM "User" WHERE id IN (${memberIds.map(() => "?").join(",")})`,
-    ...memberIds
-  );
-  const nameById = new Map(users.map((u) => [u.id, u.name || "FACHS member"]));
-  const xpByUser = await loadXpForUsers(db, memberIds);
-
-  // Save one current snapshot for every linked account. XP is recalculated from
-  // that account's completed workouts on every leaderboard request, then stored
-  // with the same permanent invite code. No workout count is stored or exposed.
-  for (const id of memberIds) {
-    const codeForMember = await inviteCode(id);
-    const name = nameById.get(id) || "FACHS member";
-    const xp = Math.max(0, Number(xpByUser.get(id)?.xp) || 0);
-    const existing = await db.get<{ userId: string }>(
-      "SELECT userId FROM UserSharedProfile WHERE userId=?",
-      id
-    );
-    if (existing) {
-      await db.run(
-        "UPDATE UserSharedProfile SET name=?, xp=?, inviteCode=?, updatedAt=? WHERE userId=?",
-        name, xp, codeForMember, nowIso(), id
-      );
-    } else {
-      try {
-        await db.run(
-          "INSERT INTO UserSharedProfile (userId,name,xp,inviteCode,updatedAt) VALUES (?,?,?,?,?)",
-          id, name, xp, codeForMember, nowIso()
-        );
-      } catch {
-        // Handle simultaneous first-time requests without creating duplicates.
-        const raced = await db.get<{ userId: string }>(
-          "SELECT userId FROM UserSharedProfile WHERE userId=?",
-          id
-        );
-        if (!raced) throw new Error("Could not save the shared rewards profile.");
-        await db.run(
-          "UPDATE UserSharedProfile SET name=?, xp=?, inviteCode=?, updatedAt=? WHERE userId=?",
-          name, xp, codeForMember, nowIso(), id
-        );
-      }
-    }
+  const xpByUser = await loadXpForUsers(db, users.map(user => user.id));
+  const site = process.env.FRONTEND_PUBLIC_URL || "https://fachs.fit";
+  const members = [];
+  for (const user of users) {
+    const memberCode = user.code ?? await inviteCode(user.id);
+    members.push({
+      id: user.id,
+      name: user.name || "FACHS member",
+      xp: xpByUser.get(user.id)!.xp,
+      inviteUrl: `${site}/?invite=${memberCode}`,
+      isYou: user.id === userId,
+    });
   }
-
-  const savedProfiles = await db.all<{
-    userId: string;
-    name: string;
-    xp: number | string;
-    inviteCode: string;
-  }>(
-    `SELECT userId, name, xp, inviteCode FROM UserSharedProfile
-     WHERE userId IN (${memberIds.map(() => "?").join(",")})`,
-    ...memberIds
-  );
-  const members = savedProfiles
-    .map((profile) => ({
-      id: profile.userId,
-      name: profile.name,
-      xp: Math.max(0, Number(profile.xp) || 0),
-      inviteUrl: `${process.env.FRONTEND_PUBLIC_URL || "https://adaptive-fit-web.onrender.com"}/?invite=${profile.inviteCode}`,
-      isYou: profile.userId === userId,
-    }))
-    .sort((a, b) => b.xp - a.xp || a.name.localeCompare(b.name));
+  members.sort((a, b) => b.xp - a.xp || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.setHeader("Pragma", "no-cache");
   return res.json({
     inviteCode: code,
-    inviteUrl: `${process.env.FRONTEND_PUBLIC_URL || "https://adaptive-fit-web.onrender.com"}/?invite=${code}`,
+    inviteUrl: `${site}/?invite=${code}`,
+    currentStreak: xpByUser.get(userId)!.currentStreak,
     members,
     scoring: "100 XP per completed workout plus 25 XP for each additional consecutive training day (Asia/Kolkata). Ranked by total XP.",
   });

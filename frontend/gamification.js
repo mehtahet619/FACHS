@@ -1,80 +1,17 @@
 (() => {
   "use strict";
 
-  // XP is calculated by the server (GET /friends/leaderboard) from the signed-in
-  // user's completed workouts. The browser never invents or caches an XP total;
-  // local workout history is only used for the live streak display.
   const SHARE_TEXT = "Bhai abhi to gym chalne";
-  const XP_PER_WORKOUT = 100;
-  const XP_PER_CONSECUTIVE_DAY = 25;
   const XP_PER_LEVEL = 500;
-  let inviteUrl = "";
-  let currentXp = 0;
-  let historyRequest = null;
+  const REFRESH_INTERVAL_MS = 30_000;
+  let activeSync = null;
 
-  function localDateKey(value) {
-    const date = new Date(value);
-    if (!Number.isFinite(date.getTime())) return null;
-    // Match the backend's Asia/Kolkata calendar-day boundaries exactly.
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(date);
-    const part = (type) => parts.find((item) => item.type === type)?.value || "";
-    return part("year") + "-" + part("month") + "-" + part("day");
+  function friendsVisible() {
+    return !document.hidden && document.getElementById("screen-friends")?.classList.contains("active");
   }
 
-  function dayNumber(key) {
-    const [year, month, day] = key.split("-").map(Number);
-    return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
-  }
-
-  function calculateRewards(history) {
-    const completed = (Array.isArray(history) ? history : [])
-      .filter((item) => item && item.status === "completed" && item.completedAt);
-
-    const workoutCount = completed.length;
-    const uniqueDays = [...new Set(completed.map((item) => localDateKey(item.completedAt)).filter(Boolean))]
-      .sort((a, b) => dayNumber(a) - dayNumber(b));
-
-    // Award a permanent consistency bonus for each day that extends a
-    // consecutive-day run. Six consecutive training days earn five bonuses.
-    let consistencyBonusDays = 0;
-    let currentRun = 0;
-    let longestRun = 0;
-    for (let i = 0; i < uniqueDays.length; i += 1) {
-      if (i > 0 && dayNumber(uniqueDays[i]) - dayNumber(uniqueDays[i - 1]) === 1) {
-        currentRun += 1;
-      } else {
-        currentRun = 1;
-      }
-      longestRun = Math.max(longestRun, currentRun);
-      if (currentRun > 1) consistencyBonusDays += 1;
-    }
-
-    const todayNumber = dayNumber(localDateKey(new Date()));
-    const daySet = new Set(uniqueDays.map(dayNumber));
-    let currentStreak = 0;
-    if (daySet.has(todayNumber) || daySet.has(todayNumber - 1)) {
-      let cursor = daySet.has(todayNumber) ? todayNumber : todayNumber - 1;
-      while (daySet.has(cursor)) {
-        currentStreak += 1;
-        cursor -= 1;
-      }
-    }
-
-    const workoutXp = workoutCount * XP_PER_WORKOUT;
-    const consistencyXp = consistencyBonusDays * XP_PER_CONSECUTIVE_DAY;
-    return { workoutCount, workoutXp, consistencyXp, consistencyBonusDays, currentStreak, longestRun, totalXp: workoutXp + consistencyXp };
-  }
-
-  function updateXpDisplay(stats) {
+  function updateXpDisplay(xp, currentStreak) {
     const card = document.getElementById("fitos-gamification-card");
-    if (!card) return;
-    const xp = Math.max(0, Number(stats.totalXp) || 0);
-    currentXp = xp;
     const level = Math.floor(xp / XP_PER_LEVEL) + 1;
     const progress = xp % XP_PER_LEVEL;
     card.querySelector("#fitos-gamification-xp").textContent = xp.toLocaleString() + " XP";
@@ -82,60 +19,9 @@
     card.querySelector("#fitos-gamification-progress").style.width = (progress / XP_PER_LEVEL * 100) + "%";
     card.querySelector("#fitos-gamification-next").textContent = (XP_PER_LEVEL - progress) + " XP to next level";
     card.querySelector("#fitos-gamification-workouts").textContent =
-      stats.workoutCount == null
-        ? "Your total XP is saved to your FACHS account"
-        : stats.workoutCount + " completed workouts · +" + stats.workoutXp + " XP";
+      "Your total XP is saved to your FACHS account";
     card.querySelector("#fitos-gamification-consistency").textContent =
-      (stats.currentStreak == null ? "Streak unavailable" : stats.currentStreak + " day current streak") +
-      (stats.consistencyXp == null ? " · XP synced from database" : " · +" + stats.consistencyXp + " consistency XP earned");
-  }
-
-  async function refreshRewards(rows) {
-    if (historyRequest) return historyRequest;
-    historyRequest = (async () => {
-      // One leaderboard response is the source of truth for both the signed-in
-      // user's card and every friend's row. Both views therefore use one snapshot.
-      const leaderboard = await Api.get("/friends/leaderboard");
-      const members = Array.isArray(leaderboard?.members) ? leaderboard.members : [];
-      const own = members.find((member) => member.isYou);
-      if (!own) {
-        throw new Error("Your rewards profile is missing from the friends leaderboard. XP was not replaced with a guessed value.");
-      }
-
-      const totalXp = Math.max(0, Number(own.xp) || 0);
-      const stats = {
-        workoutCount: null,
-        workoutXp: null,
-        totalXp,
-        consistencyXp: null,
-        currentStreak: null,
-      };
-
-      if (rows) renderLeaderboard(leaderboard, rows);
-
-      try {
-        const response = await Api.get("/workouts/history");
-        const history = Array.isArray(response) ? response : (response?.history || response?.workouts || []);
-        stats.currentStreak = calculateRewards(history).currentStreak;
-      } catch (historyError) {
-        console.warn("[FACHS] Workout history unavailable; keeping server XP.", historyError);
-        const status = document.getElementById("fitos-gamification-status");
-        if (status) status.textContent = "XP is up to date. Current streak is temporarily unavailable.";
-      }
-
-      updateXpDisplay(stats);
-      const status = document.getElementById("fitos-gamification-status");
-      if (status && stats.currentStreak != null) status.textContent = "";
-      return leaderboard;
-    })()
-      .catch((error) => {
-        const status = document.getElementById("fitos-gamification-status");
-        if (status) status.textContent = "Your rewards could not be loaded from the server. Please try again shortly.";
-        console.warn("[FACHS] Could not load rewards from the server.", error);
-        throw error;
-      })
-      .finally(() => { historyRequest = null; });
-    return historyRequest;
+      (currentStreak == null ? "Streak unavailable" : currentStreak + " day current streak") + " · XP synced from database";
   }
 
   function renderLeaderboard(data, rows) {
@@ -175,169 +61,149 @@
     return data;
   }
 
-  let inviteAcceptanceRequest = null;
+  async function syncFriends() {
+    const session = window.AuthState;
+    if (session?.status !== "AUTHENTICATED") return;
+    const pending = sessionStorage.getItem("fitos_pending_invite");
+    if (!pending && !friendsVisible()) return;
+    const generation = session.generation;
+    if (activeSync?.generation === generation) return;
 
-  async function acceptPendingInvite() {
-    if (inviteAcceptanceRequest) return inviteAcceptanceRequest;
-
-    const pending = sessionStorage.getItem("fitos_pending_invite") || new URLSearchParams(location.search).get("invite");
-    if (!pending) return false;
-
-    inviteAcceptanceRequest = (async () => {
-      try {
-        await Api.post("/friends/accept-invite", { code: pending });
-        // Clear only after the server confirms the relationship (including an
-        // already-existing relationship, which the endpoint reports as 200).
-        sessionStorage.removeItem("fitos_pending_invite");
-        return true;
-      } catch (error) {
-        if ([400, 404, 409].includes(error.status)) {
-          sessionStorage.removeItem("fitos_pending_invite");
-          const status = document.getElementById("fitos-gamification-status");
-          if (status) status.textContent = error.status === 409
-            ? "This friend link is already connected."
-            : "This friend invite link is invalid or no longer available.";
-          return false;
-        }
-        // Keep the pending code on network/server errors so the next
-        // authenticated refresh can safely retry it.
-        throw error;
-      } finally {
-        inviteAcceptanceRequest = null;
-      }
-    })();
-
-    return inviteAcceptanceRequest;
-  }
-
-  async function syncFriends(rows) {
-    const targetRows = rows || document.getElementById("fitos-private-friend-rows");
+    const request = { generation, loadingBoard: false };
+    activeSync = request;
+    const isCurrent = () => activeSync === request && session.generation === generation && session.status === "AUTHENTICATED";
+    let inviteMessage = "";
     try {
-      // Accept an invite as soon as the session is authenticated. Do not make
-      // this depend on the Friends screen/leaderboard DOM being mounted.
-      const me = await Api.get("/auth/me");
-      if (!me?.authenticated) return;
+      if (pending) {
+        try {
+          await Api.post("/friends/accept-invite", { code: pending });
+        } catch (error) {
+          if (![400, 404, 409].includes(error.status)) throw error;
+          inviteMessage = error.status === 409 ? "This friend link is already connected." : "This friend invite link is invalid or no longer available.";
+        }
+        if (!isCurrent()) return;
+        if (sessionStorage.getItem("fitos_pending_invite") === pending) sessionStorage.removeItem("fitos_pending_invite");
+      }
+      if (!friendsVisible()) return;
+      render();
+      request.loadingBoard = true;
+      const board = await Api.get("/friends/leaderboard");
+      if (!isCurrent() || !friendsVisible()) return;
+      const own = board.members.find(member => member.isYou && member.id === session.user.id);
+      if (!own || !Number.isFinite(own.xp)) throw new Error("Missing XP for the signed-in account.");
 
-      await acceptPendingInvite();
-      if (!targetRows) return;
-
-      await refreshRewards(targetRows);
+      // Paint both views together from the same completed-workout snapshot.
+      renderLeaderboard(board, document.getElementById("fitos-private-friend-rows"));
+      updateXpDisplay(own.xp, board.currentStreak);
+      document.getElementById("fitos-gamification-status").textContent = inviteMessage;
     } catch (error) {
-      if (targetRows) targetRows.textContent = "Friends leaderboard is temporarily unavailable. Please try again.";
+      if (!isCurrent()) return;
+      if (friendsVisible()) {
+        render();
+        const rows = document.getElementById("fitos-private-friend-rows");
+        if (!rows.childElementCount) rows.textContent = "Friends leaderboard is temporarily unavailable.";
+        document.getElementById("fitos-gamification-status").textContent = "Could not sync XP. Retrying shortly.";
+      }
       console.warn("[FACHS] Could not sync the friend leaderboard.", error);
-      throw error;
+    } finally {
+      if (activeSync === request) activeSync = null;
     }
   }
 
   function render() {
     const host = document.getElementById("friends-content");
-    if (!host) return;
-
-    let card = document.getElementById("fitos-gamification-card");
-    if (!card) {
-      card = document.createElement("section");
-      card.id = "fitos-gamification-card";
-      card.className = "fitos-gamification-card";
-      card.setAttribute("aria-label", "FACHS gamification");
-      card.innerHTML = `
-        <div class="fitos-gamification-top">
-          <div>
-            <div class="fitos-gamification-eyebrow">FACHS REWARDS</div>
-            <div class="fitos-gamification-xp" id="fitos-gamification-xp">Calculating XP…</div>
-            <div class="fitos-gamification-level" id="fitos-gamification-level">Level 1</div>
-          </div>
-          <div class="fitos-gamification-invite">
-            <div class="fitos-gamification-invite-copy">Akele hi aage badh gaya? Apne doston ko bhi saath le chalo.</div>
-            <div class="fitos-gamification-friends" aria-hidden="true"><span></span><span></span><span></span></div>
-            <button type="button" class="fitos-gamification-share" id="fitos-gamification-share">Invite friends</button>
-          </div>
+    if (!host || document.getElementById("fitos-gamification-card")) return;
+    const card = document.createElement("section");
+    card.id = "fitos-gamification-card";
+    card.className = "fitos-gamification-card";
+    card.setAttribute("aria-label", "FACHS gamification");
+    card.innerHTML = `
+      <div class="fitos-gamification-top">
+        <div>
+          <div class="fitos-gamification-eyebrow">FACHS REWARDS</div>
+          <div class="fitos-gamification-xp" id="fitos-gamification-xp">Calculating XP…</div>
+          <div class="fitos-gamification-level" id="fitos-gamification-level">Level 1</div>
         </div>
-        <div class="fitos-gamification-track"><span id="fitos-gamification-progress"></span></div>
-        <div class="fitos-gamification-next" id="fitos-gamification-next">500 XP to next level</div>
-        <div class="fitos-gamification-recent" id="fitos-gamification-workouts">Loading completed workouts…</div>
-        <div class="fitos-gamification-recent" id="fitos-gamification-consistency">Calculating consistency…</div>
-        <p class="fitos-gamification-note" id="fitos-gamification-status" aria-live="polite"></p>
-        <details class="fitos-gamification-rules">
-          <summary>How to earn XP</summary>
-          <ul>
-            <li>Complete a workout <strong>+100 XP</strong></li>
-            <li>Train on a consecutive day <strong>+25 bonus XP</strong></li>
-          </ul>
-        </details>`;
-      host.appendChild(card);
+        <div class="fitos-gamification-invite">
+          <div class="fitos-gamification-invite-copy">Akele hi aage badh gaya? Apne doston ko bhi saath le chalo.</div>
+          <div class="fitos-gamification-friends" aria-hidden="true"><span></span><span></span><span></span></div>
+          <button type="button" class="fitos-gamification-share" id="fitos-gamification-share">Invite friends</button>
+        </div>
+      </div>
+      <div class="fitos-gamification-track"><span id="fitos-gamification-progress"></span></div>
+      <div class="fitos-gamification-next" id="fitos-gamification-next">500 XP to next level</div>
+      <div class="fitos-gamification-recent" id="fitos-gamification-workouts">Loading completed workouts…</div>
+      <div class="fitos-gamification-recent" id="fitos-gamification-consistency">Calculating consistency…</div>
+      <p class="fitos-gamification-note" id="fitos-gamification-status" aria-live="polite"></p>
+      <details class="fitos-gamification-rules">
+        <summary>How to earn XP</summary>
+        <ul>
+          <li>Complete a workout <strong>+100 XP</strong></li>
+          <li>Train on a consecutive day <strong>+25 bonus XP</strong></li>
+        </ul>
+      </details>`;
+    host.appendChild(card);
 
-      const board = document.createElement("section");
-      board.id = "fitos-private-leaderboard";
-      board.className = "fitos-private-leaderboard";
-      const heading = document.createElement("h3");
-      heading.textContent = "My friends leaderboard";
-      board.appendChild(heading);
-      const rows = document.createElement("div");
-      rows.id = "fitos-private-friend-rows";
-      rows.textContent = "Loading private leaderboard…";
-      board.appendChild(rows);
-      host.appendChild(board);
+    const board = document.createElement("section");
+    board.id = "fitos-private-leaderboard";
+    board.className = "fitos-private-leaderboard";
+    const heading = document.createElement("h3");
+    heading.textContent = "My friends leaderboard";
+    board.appendChild(heading);
+    const rows = document.createElement("div");
+    rows.id = "fitos-private-friend-rows";
+    rows.textContent = "Loading private leaderboard…";
+    board.appendChild(rows);
+    host.appendChild(board);
 
-      void syncFriends(rows).catch(() => {});
-
-      document.getElementById("fitos-gamification-share").addEventListener("click", async () => {
-        const message = SHARE_TEXT;
-        const button = document.getElementById("fitos-gamification-share");
-        try {
-          const data = await Api.get("/friends/leaderboard");
-          if (!data?.inviteUrl) throw new Error("The server did not return your permanent invite link.");
-          inviteUrl = data.inviteUrl;
-        } catch (error) {
-          const status = document.getElementById("fitos-gamification-status");
-          if (status) status.textContent = "Your unique invite link could not be loaded. Please try again.";
-          console.warn("[FACHS] Invite link unavailable", error);
-          return;
+    document.getElementById("fitos-gamification-share").addEventListener("click", async () => {
+      const generation = window.AuthState.generation;
+      let inviteUrl;
+      const message = SHARE_TEXT;
+      const button = document.getElementById("fitos-gamification-share");
+      try {
+        const data = await Api.get("/friends/leaderboard");
+        if (window.AuthState.generation !== generation || !button.isConnected) return;
+        if (!data?.inviteUrl) throw new Error("The server did not return your permanent invite link.");
+        inviteUrl = data.inviteUrl;
+      } catch (error) {
+        const status = document.getElementById("fitos-gamification-status");
+        if (status) status.textContent = "Your unique invite link could not be loaded. Please try again.";
+        console.warn("[FACHS] Invite link unavailable", error);
+        return;
+      }
+      try {
+        if (navigator.share) await navigator.share({ title: "FACHS", text: message, url: inviteUrl });
+        else if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(message + "\n" + inviteUrl);
+          button.textContent = "Copied!";
+        } else {
+          window.prompt("Copy your invite:", message + "\n" + inviteUrl);
         }
-        try {
-          if (navigator.share) await navigator.share({ title: "FACHS", text: message, url: inviteUrl });
-          else if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(message + "\n" + inviteUrl);
-            button.textContent = "Copied!";
-          } else {
-            window.prompt("Copy your invite:", message + "\n" + inviteUrl);
-          }
-        } catch (error) {
-          if (error?.name !== "AbortError") console.warn("[FACHS] Share unavailable.", error);
-        }
-      });
-
-
-    } else {
-      void syncFriends(document.getElementById("fitos-private-friend-rows")).catch(() => {});
-    }
+      } catch (error) {
+        if (error?.name !== "AbortError") console.warn("[FACHS] Share unavailable.", error);
+      }
+    });
   }
 
-  function start() {
-    const host = document.getElementById("friends-content");
-    if (!host) return;
-    const observer = new MutationObserver(() => {
-      if (!document.getElementById("fitos-gamification-card")) render();
-    });
-    observer.observe(host, { childList: true });
-    render();
+  function openFriends() {
+    // A request started before reopening the tab may predate a completed workout.
+    if (activeSync?.loadingBoard) activeSync = null;
+    void syncFriends();
   }
 
   window.addEventListener("fitos:authenticated", () => {
-    void syncFriends(document.getElementById("fitos-private-friend-rows")).catch(() => {});
+    document.getElementById("friends-content")?.replaceChildren();
+    void syncFriends();
   });
-  window.addEventListener("fitos:friends-opened", () => {
-    void syncFriends(document.getElementById("fitos-private-friend-rows")).catch(() => {});
-  });
-  window.addEventListener("focus", () => {
-    if (document.getElementById("fitos-gamification-card")) void syncFriends().catch(() => {});
-  });
+  window.addEventListener("fitos:friends-opened", openFriends);
+  window.addEventListener("focus", () => { void syncFriends(); });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && document.getElementById("fitos-gamification-card")) void syncFriends().catch(() => {});
+    if (!document.hidden) void syncFriends();
   });
+  window.setInterval(() => {
+    if (friendsVisible()) void syncFriends();
+  }, REFRESH_INTERVAL_MS);
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start, { once: true });
-  } else {
-    start();
-  }
+  void syncFriends();
 })();
