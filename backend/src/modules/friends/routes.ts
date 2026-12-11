@@ -12,39 +12,12 @@ let ready: Promise<void> | undefined;
 async function ensureTables() {
   if (!ready) ready = (async () => {
     await db.exec(`CREATE TABLE IF NOT EXISTS UserInviteCode (id VARCHAR(36) PRIMARY KEY, userId VARCHAR(255) NOT NULL UNIQUE, code VARCHAR(64) NOT NULL UNIQUE, createdAt VARCHAR(40) NOT NULL)`);
-    // Keep the old table readable so existing one-to-one invite links can be
-    // copied forward without losing any established friendships.
+    // Early versions stored accepted invites here. Read these alongside current friendships.
     await db.exec(`CREATE TABLE IF NOT EXISTS UserFriendInvite (id VARCHAR(36) PRIMARY KEY, inviterUserId VARCHAR(255) NOT NULL, invitedUserId VARCHAR(255) NOT NULL UNIQUE, createdAt VARCHAR(40) NOT NULL, UNIQUE(inviterUserId, invitedUserId))`);
     // Friendships are undirected and many-to-many. The canonical pair avoids
     // duplicate rows regardless of which friend opened the other's invite.
     await db.exec(`CREATE TABLE IF NOT EXISTS UserFriendship (id VARCHAR(36) PRIMARY KEY, userAId VARCHAR(255) NOT NULL, userBId VARCHAR(255) NOT NULL, createdAt VARCHAR(40) NOT NULL, UNIQUE(userAId, userBId))`);
 
-    const legacyLinks = await db.all<{ inviter: string; invited: string; createdAt: string }>(
-      "SELECT inviterUserId AS inviter, invitedUserId AS invited, createdAt FROM UserFriendInvite"
-    );
-    for (const link of legacyLinks) {
-      const pair = canonicalFriendPair(link.inviter, link.invited);
-      if (!pair) continue;
-      const exists = await db.get<{ id: string }>(
-        "SELECT id FROM UserFriendship WHERE userAId=? AND userBId=?",
-        pair[0], pair[1]
-      );
-      if (!exists) {
-        try {
-          await db.run(
-            "INSERT INTO UserFriendship (id,userAId,userBId,createdAt) VALUES (?,?,?,?)",
-            uuidv4(), pair[0], pair[1], link.createdAt || nowIso()
-          );
-        } catch {
-          // A concurrent startup may have migrated the same pair first.
-          const raced = await db.get<{ id: string }>(
-            "SELECT id FROM UserFriendship WHERE userAId=? AND userBId=?",
-            pair[0], pair[1]
-          );
-          if (!raced) throw new Error("Could not migrate an existing friend link.");
-        }
-      }
-    }
   })().catch(e => { ready = undefined; throw e; });
   await ready;
 }
@@ -67,8 +40,10 @@ friendsRouter.get("/leaderboard", async (req: AuthedRequest, res) => {
      WHERE u.id = ? OR u.id IN (
        SELECT userBId FROM UserFriendship WHERE userAId = ?
        UNION ALL SELECT userAId FROM UserFriendship WHERE userBId = ?
+       UNION ALL SELECT invitedUserId FROM UserFriendInvite WHERE inviterUserId = ?
+       UNION ALL SELECT inviterUserId FROM UserFriendInvite WHERE invitedUserId = ?
      )`,
-    userId, userId, userId
+    userId, userId, userId, userId, userId
   );
   const xpByUser = await loadXpForUsers(db, users.map(user => user.id));
   const site = process.env.FRONTEND_PUBLIC_URL || "https://fachs.fit";
@@ -105,8 +80,11 @@ friendsRouter.post("/accept-invite", async (req: AuthedRequest, res) => {
   const pair = canonicalFriendPair(inviter.userId, req.userId!);
   if (!pair) return res.status(400).json({error:"Invalid friend relationship."});
   const existing = await db.get<{id:string}>(
-    "SELECT id FROM UserFriendship WHERE userAId=? AND userBId=?",
-    pair[0], pair[1]
+    `SELECT id FROM UserFriendship WHERE userAId=? AND userBId=?
+     UNION ALL SELECT id FROM UserFriendInvite WHERE inviterUserId=? AND invitedUserId=?
+     UNION ALL SELECT id FROM UserFriendInvite WHERE inviterUserId=? AND invitedUserId=?
+     LIMIT 1`,
+    pair[0], pair[1], pair[0], pair[1], pair[1], pair[0]
   );
   if (existing) return res.json({linked:true,alreadyLinked:true});
   try {
