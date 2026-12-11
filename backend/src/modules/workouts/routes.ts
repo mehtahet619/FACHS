@@ -22,6 +22,7 @@ import {
   listAvailableStructures,
   completedUnits as listCompletedUnits,
   nextUnit,
+  selectIndividualWorkoutUnits,
   remainingUnits,
   serializePlanSnapshot,
   startNewWorkoutCycle,
@@ -317,7 +318,7 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid workout generation options." });
   const durationMinutes = parsed.data.durationMinutes ?? profile.sessionMinutes;
   const state = await getPlanState(db, userId);
-  const requiredUnit = state ? nextUnit(state) : undefined;
+  let requiredUnit = state ? nextUnit(state) : undefined;
 
   if (!state) return res.status(409).json({ error: "Select a workout structure before generating a workout." });
   if (state.cycleStatus === "COMPLETED" || !requiredUnit) {
@@ -327,14 +328,22 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
     });
   }
 
-  const requestedFocus = parsed.success ? parsed.data.focus : undefined;
-  const focus = requiredUnit.label;
-
-  if (requestedFocus && requestedFocus !== focus) {
-    return res.status(409).json({
-      error: `Your active plan requires ${focus} next. Remaining: ${remainingUnits(state).map((unit) => unit.label).join(", ")}.`,
-    });
+  const requestedFocus = parsed.data.focus;
+  let selectedUnits: WorkoutUnit[] | undefined;
+  if (requestedFocus && requestedFocus !== requiredUnit.label) {
+    if (state.structureKey === "INDIVIDUAL") {
+      selectedUnits = selectIndividualWorkoutUnits(state, requestedFocus);
+      if (!selectedUnits) {
+        return res.status(409).json({ error: "Choose an uncompleted muscle from your remaining workouts. An active workout cannot change muscle." });
+      }
+      requiredUnit = selectedUnits[state.currentIndex];
+    } else {
+      return res.status(409).json({
+        error: `Your active plan requires ${requiredUnit.label} next. Remaining: ${remainingUnits(state).map((unit) => unit.label).join(", ")}.`,
+      });
+    }
   }
+  const focus = requiredUnit.label;
 
   const requestedMode = parsed.success ? parsed.data.equipmentMode : undefined;
   const equipmentMode = requestedMode ?? "USER_EQUIPMENT";
@@ -414,6 +423,9 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
       `SELECT * FROM Workout WHERE userId = ? AND cycleId = ? AND planStepIndex = ? AND status = 'pending' ORDER BY createdAt DESC LIMIT 1`,
       userId, state.cycleId, currentPlanStepIndex
     );
+  }
+  if (existingWorkout && selectedUnits) {
+    return res.status(409).json({ error: "A workout is already active for this step. Finish it before choosing another muscle." });
   }
   if (existingWorkout && !parsed.data.replaceExisting) {
 // Return the existing workout with its exercises
@@ -580,14 +592,15 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
   const workoutId = uuidv4();
   const ts = nowIso();
   const workoutExerciseIds: string[] = [];
-  await db.run(
+  const persistGenerated = async (connection: typeof db) => {
+  await connection.run(
     `INSERT INTO Workout (id, userId, workoutPlanId, focus, status, durationMin, createdAt, completedAt, planStepIndex, cycleId, equipmentMode, equipmentSnapshot, generatorVersion) VALUES (?, ?, NULL, ?, 'pending', ?, ?, NULL, ?, ?, ?, ?, ?)`,
     workoutId, userId, focus, durationMinutes, ts, currentPlanStepIndex, state.cycleId, equipmentMode, JSON.stringify(equipmentSnapshot), AI_WORKOUT_GENERATOR_VERSION
   );
   for (const [idx, exercise] of exercises.entries()) {
     const id = uuidv4();
     workoutExerciseIds.push(id);
-    await db.run(
+    await connection.run(
       `INSERT INTO WorkoutExercise (id, workoutId, exerciseId, orderIndex, targetSets, repRangeLow, repRangeHigh, status, replacedFromId, painReported, sourceExerciseName, sourceMuscle, sourcePrimaryMuscle, sourceMachine)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, ?, ?, ?)`,
       id, workoutId, exercise.exerciseId, idx, exercise.sets, exercise.repRangeLow, exercise.repRangeHigh,
@@ -597,10 +610,27 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
   if (existingWorkout) {
     // Archive the old row only after the replacement exists. Its exercise and
     // set rows remain untouched, so previously logged work is preserved.
-    await db.run(`UPDATE Workout SET status = 'superseded' WHERE id = ? AND status = 'pending'`, existingWorkout.id);
+    await connection.run(`UPDATE Workout SET status = 'superseded' WHERE id = ? AND status = 'pending'`, existingWorkout.id);
   }
-  if (state)
-    await db.run(`UPDATE WorkoutPlanState SET activeWorkoutId = ? WHERE userId = ?`, workoutId, userId);
+  if (state.structureKey === "INDIVIDUAL" && !existingWorkout) {
+    const updated = await connection.run(
+      `UPDATE WorkoutPlanState SET activeWorkoutId = ?, unitsJson = ? WHERE userId = ? AND cycleId = ? AND currentIndex = ? AND cycleStatus = 'IN_PROGRESS' AND activeWorkoutId IS NULL`,
+      workoutId, JSON.stringify(selectedUnits ?? state.units), userId, state.cycleId, currentPlanStepIndex
+    );
+    if (updated.changes !== 1) throw new Error("INDIVIDUAL_WORKOUT_ALREADY_ACTIVE");
+  } else {
+    await connection.run(`UPDATE WorkoutPlanState SET activeWorkoutId = ? WHERE userId = ?`, workoutId, userId);
+  }
+  };
+  try {
+    if (state.structureKey === "INDIVIDUAL" && db.transaction) await db.transaction(persistGenerated);
+    else await persistGenerated(db);
+  } catch (error) {
+    if (error instanceof Error && error.message === "INDIVIDUAL_WORKOUT_ALREADY_ACTIVE") {
+      return res.status(409).json({ error: "Your workout plan changed. Refresh and choose from the remaining muscles." });
+    }
+    throw error;
+  }
   console.info(JSON.stringify(generationTrace));
 
   // The selection is fully local and deterministic; no AI/provider is part of generation.

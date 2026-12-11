@@ -7,6 +7,7 @@ import {
   definitionFor,
   deriveProgressionPhase,
   nextUnit,
+  selectIndividualWorkoutUnits,
   PLAN_DEFINITIONS,
   PLAN_LABELS,
   remainingUnits,
@@ -211,6 +212,34 @@ describe("workout plan progression state machine", () => {
       expect(remainingLabels).toContain("Pull");
       expect(remainingLabels).toContain("Legs");
       expect(remainingLabels.length).toBe(2);
+    });
+  });
+
+  describe("Individual muscle choice", () => {
+    it("moves any pending muscle to the current step and preserves all completed steps", () => {
+      const units = definitionFor("INDIVIDUAL")!;
+      units[0].status = "COMPLETED";
+      const state = makeState({ userId: "u_choice", structureKey: "INDIVIDUAL", cycleId: "choice", currentIndex: 1, units });
+      const reordered = selectIndividualWorkoutUnits(state, "Legs")!;
+      expect(reordered.map((unit) => unit.label)).toEqual(["Chest", "Legs", "Back", "Biceps", "Triceps", "Shoulders"]);
+      expect(reordered[0].status).toBe("COMPLETED");
+      expect(state.units[1].label).toBe("Back");
+      expect(selectIndividualWorkoutUnits(state, "Chest")).toBeUndefined();
+      expect(selectIndividualWorkoutUnits(state, "Core")).toBeUndefined();
+      expect(selectIndividualWorkoutUnits({ ...state, activeWorkoutId: "active" }, "Legs")).toBeUndefined();
+      expect(selectIndividualWorkoutUnits({ ...state, structureKey: "PPL" }, "Legs")).toBeUndefined();
+    });
+
+    it("offers all remaining muscles until a session is generated", async () => {
+      const units = definitionFor("INDIVIDUAL")!;
+      units[0].status = "COMPLETED";
+      const db = new InMemoryDb();
+      db.rows = [{ ...makeState({ userId: "u_choice", structureKey: "INDIVIDUAL", cycleId: "choice", currentIndex: 1, units }), unitsJson: JSON.stringify(units) }];
+      const decision = await getTodayWorkoutDecision(db, "u_choice");
+      expect(decision.todayOptions.map((unit) => unit.label)).toEqual(["Back", "Biceps", "Triceps", "Shoulders", "Legs"]);
+      expect(decision.blockedAlternatives.map((unit) => unit.label)).toEqual(["Chest"]);
+      db.rows[0].activeWorkoutId = "active";
+      expect((await getTodayWorkoutDecision(db, "u_choice")).todayOptions.map((unit) => unit.label)).toEqual(["Back"]);
     });
   });
 

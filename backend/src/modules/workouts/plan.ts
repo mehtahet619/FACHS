@@ -211,6 +211,20 @@ export function nextUnit(state: PlanState): WorkoutUnit | undefined {
   return state.units[state.currentIndex];
 }
 
+/** Select any uncompleted individual unit without disturbing completed step indexes.
+ * A generated session stays locked to its original muscle until it finishes or expires.
+ */
+export function selectIndividualWorkoutUnits(state: PlanState, focus: string): WorkoutUnit[] | undefined {
+  if (state.structureKey !== "INDIVIDUAL" || state.cycleStatus !== "IN_PROGRESS") return undefined;
+  const index = state.units.findIndex((unit) => unit.label === focus && unit.status === "PENDING");
+  if (index < state.currentIndex || state.units[state.currentIndex]?.status !== "PENDING") return undefined;
+  if (state.activeWorkoutId && index !== state.currentIndex) return undefined;
+  const units = [...state.units];
+  const [selected] = units.splice(index, 1);
+  units.splice(state.currentIndex, 0, selected);
+  return units;
+}
+
 export function remainingUnits(state: PlanState): WorkoutUnit[] {
   if (state.cycleStatus === "COMPLETED") return [];
   const pending = state.units.filter((unit) => unit.status === "PENDING");
@@ -489,8 +503,9 @@ export async function getTodayWorkoutDecision(
   const switchAllowed = canSwitchPlan(state);
   const recentlyTrainedSet = new Set(recentlyTrained.map((entry) => entry.muscle));
 
+  const flexibleIndividual = state.structureKey === "INDIVIDUAL" && !state.activeWorkoutId && state.cycleStatus === "IN_PROGRESS";
   let warning: string | undefined;
-  if (next) {
+  if (next && !flexibleIndividual) {
     const overlap = next.muscles.filter((muscle) => recentlyTrainedSet.has(muscle));
     if (overlap.length > 0 && remaining.length > 1) {
       warning = `Muscle(s) ${overlap.join(", ")} were trained recently. Following the active plan order, ${next.label} is still required next. Other remaining units (${remaining.slice(1).map((unit) => unit.label).join(", ")}) stay pending — they are not skipped.`;
@@ -499,7 +514,7 @@ export async function getTodayWorkoutDecision(
 
   const blockedAlternatives = [
     ...completed,
-    ...remaining.filter((unit) => unit.key !== next?.key),
+    ...remaining.filter((unit) => !flexibleIndividual && unit.key !== next?.key),
   ];
 
   return {
@@ -512,7 +527,7 @@ export async function getTodayWorkoutDecision(
     planSwitchAllowed: switchAllowed,
     machineState: deriveProgressionPhase(state),
     history,
-    todayOptions: next ? [next] : [],
+    todayOptions: flexibleIndividual ? remaining : next ? [next] : [],
     blockedAlternatives,
     warning,
   };

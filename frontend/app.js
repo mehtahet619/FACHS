@@ -1607,7 +1607,7 @@ function renderPlanStructurePrompt() {
         </button>
         <button class="chip" data-plan="INDIVIDUAL">
           <strong>Individual Muscle Split</strong><br>
-          <span class="card-sub" style="font-size:11px;">Chest → Back → Biceps → Triceps → Shoulders → Legs</span>
+          <span class="card-sub" style="font-size:11px;">Choose any remaining muscle · Complete all 6</span>
         </button>
         <button class="chip" data-plan="BRO">
           <strong>Bro / Multi-Muscle</strong><br>
@@ -1647,8 +1647,9 @@ function renderActivePlanCard(plan) {
   const remainingList = plan.remainingWorkouts?.length
     ? `<div class="card-sub">Remaining workouts: ${plan.remainingWorkouts.map((u) => u.label).join(" · ")}</div>`
     : `<div class="card-sub">Remaining workouts: none</div>`;
+  const canChooseMuscle = plan.activePlan?.structureKey === "INDIVIDUAL" && !plan.dailyWorkoutLocked && !cycleDone;
   const nextLine = nextWod
-    ? `<div class="workout-next-plan-title">Next workout: <strong>${nextWod.label}</strong></div>
+    ? `<div class="workout-next-plan-title">${canChooseMuscle ? "Suggested workout" : "Next workout"}: <strong>${nextWod.label}</strong></div>
        <div class="card-sub">Target muscles: ${nextWod.muscles.join(", ")}</div>`
     : `<div class="workout-next-plan-title">Next workout: <strong>new cycle</strong></div>
        <div class="card-sub">Plan switching unlocked</div>`;
@@ -1739,6 +1740,33 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   buildButton.className = "btn btn-primary";
   buildButton.textContent = "Build today's workout";
   card.append(heading, description, durationField, feedback, buildButton);
+  let selectedUnit = plan.nextWorkout;
+  let muscleSelect;
+  if (plan.activePlan?.structureKey === "INDIVIDUAL") {
+    const options = (plan.decision?.todayOptions || plan.remainingWorkouts || []).filter((unit) => unit.status !== "COMPLETED");
+    if (options.length) {
+      const field = document.createElement("div");
+      field.className = "field";
+      const label = document.createElement("label");
+      label.htmlFor = "workout-muscle-choice";
+      label.textContent = "Choose today's muscle (remaining in this cycle)";
+      muscleSelect = document.createElement("select");
+      muscleSelect.id = "workout-muscle-choice";
+      for (const unit of options) {
+        const option = document.createElement("option");
+        option.value = unit.key;
+        option.textContent = unit.label;
+        muscleSelect.appendChild(option);
+      }
+      if (options.some((unit) => unit.key === selectedUnit.key)) muscleSelect.value = selectedUnit.key;
+      selectedUnit = options.find((unit) => unit.key === muscleSelect.value) || options[0];
+      muscleSelect.addEventListener("change", () => {
+        selectedUnit = options.find((unit) => unit.key === muscleSelect.value) || options[0];
+      });
+      field.append(label, muscleSelect);
+      card.insertBefore(field, durationField);
+    }
+  }
   parent.appendChild(card);
 
   let gymProfile;
@@ -1773,16 +1801,17 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
       return;
     }
     buildButton.disabled = true;
+    if (muscleSelect) muscleSelect.disabled = true;
     buildButton.textContent = "Building your workout...";
     feedback.className = "";
     feedback.textContent = "";
     try {
       const generated = await Api.post("/workouts/generate", {
-        focus: plan.nextWorkout.label,
+        focus: selectedUnit.label,
         durationMinutes: durationInput.valueAsNumber,
         equipmentMode: "USER_EQUIPMENT",
       }, { timeoutMs: 30000 });
-      renderGeneratedWorkout(generated, plan);
+      renderGeneratedWorkout(generated, { ...plan, nextWorkout: selectedUnit });
     } catch (error) {
       if (error?.status === 400 && error.message?.includes("Complete onboarding")) {
         AuthState.profileComplete = false;
@@ -1792,6 +1821,7 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
       feedback.className = "banner banner-error";
       feedback.textContent = error.message || "Could not build today's workout.";
       buildButton.disabled = false;
+      if (muscleSelect) muscleSelect.disabled = false;
       buildButton.textContent = "Build today's workout";
       if (error?.status === 429 || error?.code === "DAILY_WORKOUT_LIMIT_REACHED") {
         feedback.textContent = "You've completed today's workout. Please come back tomorrow.";
