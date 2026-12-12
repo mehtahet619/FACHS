@@ -247,10 +247,14 @@ async function optimizeLandingAssets() {
     const fullCssName = "app-" + digest(fullCss) + ".css";
     fs.writeFileSync(path.join(frontendDir, publicCssName), landingCss);
     fs.writeFileSync(path.join(frontendDir, fullCssName), fullCss);
-    // Start with the normal public stylesheet. Private routes immediately select
-    // the complete minified stylesheet before the application initializes.
-    publicPage = replaceRequired(publicPage, /<link rel="stylesheet" href="styles\.css[^"]*" \/>/,
-      '<link id="fachs-main-css" rel="stylesheet" href="/' + publicCssName + '" />\n<script>if (window.FACHS_FULL_APP) document.getElementById("fachs-main-css").href = "/' + fullCssName + '";</script>');
+    // A late href swap lets Chrome paint the unstyled landing markup on login.
+    // Emit one parser-blocking link using only build-generated asset names.
+    const stylesheet = name => `<link id="fachs-main-css" rel="stylesheet" href="/${name}" />`;
+    const routeStyles = [
+      `<script>document.write(window.FACHS_FULL_APP ? ${JSON.stringify(stylesheet(fullCssName))} : ${JSON.stringify(stylesheet(publicCssName))});</script>`,
+      `<noscript>${stylesheet(publicCssName)}</noscript>`
+    ].join("\n");
+    publicPage = replaceRequired(publicPage, /<link rel="stylesheet" href="styles\.css[^"]*" \/>/, routeStyles);
     fs.writeFileSync(indexPath, publicPage + privatePage, "utf8");
     console.log("FACHS CSS: " + originalCss.length + " original bytes; " + fullCss.length + " full minified bytes; " + landingCss.length + " public minified bytes");
     console.log("FACHS responsive images and route-aware styles ready.");
