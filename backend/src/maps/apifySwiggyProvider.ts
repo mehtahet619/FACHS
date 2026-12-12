@@ -402,7 +402,7 @@ export class ApifySwiggyMapsProvider {
         const raw = src[key];
         if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return raw;
         if (typeof raw !== "string") continue;
-        const match = /^(\d+(?:\.\d+)?)\s*(kcal|calories|g|grams?)?$/i.exec(raw.trim());
+        const match = /^(\d+\.\d+|\d+)\s*(kcal|calories|g|gram|grams)?$/i.exec(raw.trim());
         if (!match || (match[2] && energy !== /^(kcal|calories)$/i.test(match[2]))) continue;
         const value = Number(match[1]);
         if (Number.isFinite(value)) return value;
