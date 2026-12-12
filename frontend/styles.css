@@ -3586,3 +3586,288 @@ html[data-theme="dark"] #screen-workout .workout-support-link:visited {
   background: #234c39; border-color: #50876a; color: #b7f3d7;
 }
 html[data-theme="dark"] #screen-workout .workout-support-link:hover { background: #305e47; }
+
+/* FACHS Rewards & Friends — page-scoped, presentation-only refresh. */
+#main-app #screen-friends {
+  --rewards-bg: #dceadd;
+  --rewards-bg-end: #edf4e9;
+  --rewards-ink: #123b27;
+  --rewards-muted: #3e5e4b;
+  --rewards-surface: #c9decb;
+  --rewards-border: #9abca3;
+  --rewards-self: #d4f3d5;
+  --rewards-self-border: #25854a;
+  --rewards-rank: #215b38;
+  --rewards-field: #e8f3e8;
+  background: linear-gradient(165deg, var(--rewards-bg), var(--rewards-bg-end));
+  color: var(--rewards-ink);
+}
+html[data-theme="dark"] #main-app #screen-friends {
+  --rewards-bg: #15281e;
+  --rewards-bg-end: #17211b;
+  --rewards-ink: #edf7ed;
+  --rewards-muted: #b6ccbb;
+  --rewards-surface: #263c2d;
+  --rewards-border: #42634c;
+  --rewards-self: #244b34;
+  --rewards-self-border: #77c68c;
+  --rewards-rank: #315c3d;
+  --rewards-field: #1b2e23;
+}
+#main-app #screen-friends > .header {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  margin: 0 0 20px;
+}
+#main-app #screen-friends > .header::before {
+  content: "";
+  grid-row: 1 / 3;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: var(--rewards-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23215b38' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='8' width='18' height='4' rx='1'/%3E%3Cpath d='M5 12v9h14v-9M12 8v13M12 8H8.5a2.5 2.5 0 1 1 2.5-2.5L12 8Zm0 0h3.5A2.5 2.5 0 1 0 13 5.5L12 8Z'/%3E%3C/svg%3E") center / 25px no-repeat;
+}
+html[data-theme="dark"] #main-app #screen-friends > .header::before { background-color: #a8d6b4; }
+#main-app #screen-friends > .header h1 {
+  margin: 0 0 4px;
+  color: var(--rewards-ink);
+  font-size: clamp(23px, 6vw, 32px);
+  letter-spacing: -.035em;
+}
+#main-app #screen-friends > .header p {
+  color: var(--rewards-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+#main-app #screen-friends .fitos-gamification-card {
+  background: radial-gradient(ellipse at 99% -25%, #39774a 0%, #245638 30%, transparent 61%), linear-gradient(145deg, #173e2a, #0d2b1c) !important;
+  border: 1px solid #2b6241 !important;
+  color: #f1faf2 !important;
+  border-radius: 23px;
+  padding: clamp(16px, 4.5vw, 24px);
+  margin: 0 0 20px;
+  box-shadow: 0 10px 24px rgba(15, 55, 30, .15);
+}
+#main-app #screen-friends .fitos-gamification-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+#main-app #screen-friends .fitos-gamification-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #b8efc7 !important;
+  font-size: 11px;
+  letter-spacing: .08em;
+  font-weight: 800;
+}
+#main-app #screen-friends .fitos-gamification-eyebrow::before,
+#main-app #screen-friends .fitos-private-leaderboard h3::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 19px;
+  height: 19px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 21h8m-4-4v4M7 3h10v8a5 5 0 0 1-10 0V3ZM7 5H3v3a4 4 0 0 0 4 4m10-7h4v3a4 4 0 0 1-4 4'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 21h8m-4-4v4M7 3h10v8a5 5 0 0 1-10 0V3ZM7 5H3v3a4 4 0 0 0 4 4m10-7h4v3a4 4 0 0 1-4 4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#main-app #screen-friends .fitos-gamification-xp {
+  font-size: clamp(26px, 7.5vw, 46px);
+  line-height: 1.08;
+  font-weight: 850;
+  letter-spacing: -.04em;
+  color: #d0facb;
+  margin: 10px 0 8px;
+  overflow-wrap: anywhere;
+}
+#main-app #screen-friends .fitos-gamification-level {
+  display: inline-block;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #2b5739;
+  color: #ecf9eb !important;
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1.4;
+}
+#main-app #screen-friends .fitos-gamification-invite {
+  max-width: none;
+  min-width: 0;
+  align-items: stretch;
+  text-align: left;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 1px solid #53775d;
+}
+#main-app #screen-friends .fitos-gamification-invite-copy {
+  color: #e5f4e5;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 650;
+}
+#main-app #screen-friends .fitos-gamification-friends {
+  justify-content: center;
+  align-items: flex-start;
+  height: 27px;
+  padding: 2px 0 0;
+  gap: 5px;
+}
+#main-app #screen-friends .fitos-gamification-friends span { background: #9acba7; }
+#main-app #screen-friends .fitos-gamification-friends span::after { background: #9acba7; }
+#main-app #screen-friends .fitos-gamification-share {
+  min-height: 44px;
+  padding: 10px 8px;
+  border: 1px solid #a4e7ac;
+  border-radius: 11px;
+  background: #b7f3b5;
+  color: #143b24;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+#main-app #screen-friends .fitos-gamification-share:hover:not(:disabled) { background: #d0facb; }
+#main-app #screen-friends .fitos-gamification-share:disabled { opacity: .58; cursor: not-allowed; }
+#main-app #screen-friends .fitos-gamification-track {
+  height: 11px;
+  margin-top: 22px;
+  background: #486b53 !important;
+}
+#main-app #screen-friends .fitos-gamification-track span {
+  background: linear-gradient(90deg, #9be4a6, #c4fbb8);
+}
+#main-app #screen-friends .fitos-gamification-next {
+  margin-top: 8px;
+  color: #e0f2df !important;
+  font-size: 12px;
+  font-weight: 650;
+}
+#main-app #screen-friends .fitos-gamification-recent {
+  color: #cce5d0;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.55;
+  margin-top: 7px;
+}
+#main-app #screen-friends #fitos-gamification-workouts {
+  border-top: 1px solid #486b53;
+  padding-top: 13px;
+  margin-top: 15px;
+}
+#main-app #screen-friends #fitos-gamification-consistency { color: #b6efb8; }
+#main-app #screen-friends .fitos-gamification-note { color: #cce5d0 !important; }
+#main-app #screen-friends .fitos-gamification-note:empty { margin: 0; }
+#main-app #screen-friends .fitos-gamification-rules {
+  color: #e2f4e2 !important;
+  background: #244c33;
+  border: 1px solid #4b7658;
+  border-radius: 12px;
+  padding: 11px 12px;
+  margin-top: 16px;
+}
+#main-app #screen-friends .fitos-gamification-rules summary { color: #edf9ed !important; }
+#main-app #screen-friends .fitos-gamification-rules li strong { color: #b7f3b5; }
+#main-app #screen-friends .fitos-private-leaderboard { margin: 24px 0 18px; }
+#main-app #screen-friends .fitos-private-leaderboard h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: clamp(19px, 5vw, 26px);
+  letter-spacing: -.025em;
+  color: var(--rewards-ink) !important;
+}
+#main-app #screen-friends .fitos-private-leaderboard h3::before { width: 23px; height: 23px; }
+#main-app #screen-friends .fitos-friend-grid { gap: 10px; }
+#main-app #screen-friends .fitos-friend-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding: 13px;
+  border: 1px solid var(--rewards-border) !important;
+  background: var(--rewards-surface) !important;
+  color: var(--rewards-ink) !important;
+  border-radius: 18px;
+  box-shadow: none;
+}
+#main-app #screen-friends .fitos-friend-card.is-you {
+  background: var(--rewards-self) !important;
+  border: 1px solid var(--rewards-self-border) !important;
+  box-shadow: inset 0 0 0 1px var(--rewards-self-border);
+}
+#main-app #screen-friends .fitos-friend-card-top { margin-bottom: 10px; }
+#main-app #screen-friends .fitos-friend-rank {
+  background: var(--rewards-rank);
+  color: #f1faef;
+  border-radius: 8px;
+  font-size: 13px;
+}
+#main-app #screen-friends .fitos-friend-avatar {
+  width: 40px;
+  height: 40px;
+  background: var(--rewards-rank);
+  color: #f1faef;
+}
+#main-app #screen-friends .fitos-friend-name {
+  min-height: 0;
+  color: var(--rewards-ink) !important;
+  font-size: 14px;
+  line-height: 1.4;
+}
+#main-app #screen-friends .fitos-friend-stats {
+  border: 0 !important;
+  padding: 0;
+  margin-top: 5px;
+  color: var(--rewards-muted) !important;
+}
+#main-app #screen-friends .fitos-friend-stats strong {
+  color: var(--rewards-ink);
+  font-size: clamp(18px, 5vw, 23px);
+  overflow-wrap: anywhere;
+}
+#main-app #screen-friends .fitos-friends-empty {
+  background: var(--rewards-surface) !important;
+  border: 1px dashed var(--rewards-border) !important;
+  color: var(--rewards-muted) !important;
+}
+#main-app #screen-friends .fitos-add-friend {
+  margin-top: 16px;
+  padding: 13px 14px;
+  background: var(--rewards-surface);
+  border: 1px solid var(--rewards-border);
+  border-radius: 14px;
+  color: var(--rewards-ink);
+}
+#main-app #screen-friends .fitos-add-friend summary { font-size: 14px; line-height: 1.5; }
+#main-app #screen-friends .fitos-add-friend label { color: var(--rewards-muted); font-size: 13px; }
+#main-app #screen-friends .fitos-add-friend input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--rewards-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--rewards-field);
+  color: var(--rewards-ink);
+}
+#main-app #screen-friends .fitos-add-friend input::placeholder { color: var(--rewards-muted); }
+#main-app #screen-friends .fitos-add-friend button { min-height: 44px; }
+#main-app #screen-friends .fitos-gamification-share:focus-visible,
+#main-app #screen-friends .fitos-gamification-rules summary:focus-visible {
+  outline: 2px solid #c4fbb8;
+  outline-offset: 3px;
+}
+#main-app #screen-friends .fitos-add-friend :is(summary, input, button):focus-visible {
+  outline: 2px solid var(--rewards-ink);
+  outline-offset: 3px;
+}
+@media (max-width: 360px) {
+  #main-app #screen-friends .fitos-gamification-top { grid-template-columns: minmax(0, 1fr); }
+  #main-app #screen-friends .fitos-gamification-invite {
+    border-left: 0;
+    border-top: 1px solid #53775d;
+    padding: 12px 0 0;
+  }
+}
