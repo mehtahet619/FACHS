@@ -3,6 +3,7 @@ import { db } from "../../db/client";
 import { requireAuth, AuthedRequest } from "../../common/auth";
 import { getMapsProvider } from "../../maps/provider";
 import { rankPlaces, DEFAULT_WEIGHTS } from "./rankRestaurants";
+import { browseMenus, recipeExample } from "./menuNutrition";
 import { getAiProvider } from "../../ai/provider";
 import { v4 as uuidv4 } from "uuid";
 import { runHealthyFoodSearch } from "./healthyFoodCache";
@@ -19,7 +20,7 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
   if (dishQuery.length > 120) return res.status(400).json({ error: "Dish name is too long." });
   // Coalesce/cache identical nearby searches. Rounded coordinates are only a cache key;
   // the actual actor request still receives the exact live GPS coordinates from the device.
-  const searchKey = `${latitude.toFixed(4)}:${longitude.toFixed(4)}:menus`;
+  const searchKey = `${latitude.toFixed(4)}:${longitude.toFixed(4)}:menus-v3`;
   let result: Awaited<ReturnType<ReturnType<typeof getMapsProvider>["findNearbyFood"]>>;
   let cacheHit = false;
   try {
@@ -76,7 +77,8 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
       ? "The provider did not identify any menu dishes as vegetarian. FACHS will not guess whether a dish is vegetarian."
       : result.diagnostics?.error || "The provider returned no verified menu dish names. No dishes were invented.",
   });
-  const analyses = dishQuery ? [] : await getAiProvider().analyzeHealthyDishes({ dishes, preferences: {
+  const complete = dishes.filter(d => d.servingSize && [d.calories, d.proteinG, d.carbsG, d.fatG].every(Number.isFinite));
+  const analyses = dishQuery || !complete.length ? [] : await getAiProvider().analyzeHealthyDishes({ dishes: complete, preferences: {
     primaryGoal: profile?.primaryGoal, dietaryPref: profile?.dietaryPref, allergies: profile?.allergies,
     foodLikes: profile?.foodLikes,
     dailyBudgetInr: Number.isFinite(Number(profile?.dailyBudget)) ? Number(profile?.dailyBudget) : undefined,
@@ -93,20 +95,21 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
       : place.distanceKm;
     const healthScore = x ? Math.max(0, Math.min(100, Number(x.healthScore) || 0)) : null;
     const proximityScore = Math.max(0, 100 * (1 - distanceKm / 10));
-    return { ...dish, dishName: dish.name, restaurantName: place.name, restaurantUrl: place.restaurantUrl,
+    const hasMenuData = [dish.calories, dish.proteinG, dish.carbsG, dish.fatG].some(Number.isFinite);
+    const reference = hasMenuData ? undefined : recipeExample(dish.name, dish.isVeg);
+    return { ...dish, branch, reference, dishName: dish.name, restaurantName: place.name, restaurantUrl: place.restaurantUrl,
       locality: place.locality, restaurantRating: place.rating, distanceKm: Math.round(distanceKm * 100) / 100,
       latitude: place.latitude, longitude: place.longitude, healthScore, proximityScore: Math.round(proximityScore),
       combinedScore: Math.round((healthScore ?? 0) * 0.8 + proximityScore * 0.2),
       reasons: x?.reasons?.slice(0, 4) ?? [],
-      nutritionConfidence: [dish.calories, dish.proteinG, dish.carbsG, dish.fatG].some(Number.isFinite) ? "menu" : "unavailable",
-      nutritionDisclaimer: "Menu values can vary by portion. Confirm availability with the restaurant.",
+      nutritionConfidence: hasMenuData ? "menu" : reference ? "reference" : "unavailable",
     };
   }).sort((x, y) => dishQuery ? x.distanceKm - y.distanceKm : y.combinedScore - x.combinedScore || x.distanceKm - y.distanceKm);
-  const shown = dishQuery ? recommendations : recommendations.slice(0, 20);
+  const shown = dishQuery ? recommendations : browseMenus(recommendations);
   return res.json({ success: true, configured: true, cacheHit, dishesFound: dishes.length,
-    restaurantsFound: new Set(shown.map(d => d.dishId.split(":")[0])).size,
-    recommendations: shown, ranking: dishQuery ? "Exact menu matches within 10 km, nearest first." : "Ranked by health score and distance within 10 km.",
-    dataSource: "Menu listings" });
+    restaurantsFound: new Set(shown.map(d => d.branch)).size,
+    recommendations: shown, ranking: dishQuery ? "Exact menu matches within 10 km, nearest first." : "Nearby menus within 10 km.",
+    dataSource: "Menu listings and separately labelled recipe references" });
 });
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {

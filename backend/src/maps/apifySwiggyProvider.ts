@@ -397,6 +397,21 @@ export class ApifySwiggyMapsProvider {
       if (["calories", "protein", "fat", "carbs", "carbohydrates"].includes(key) && /[a-z]$/i.test(value)) labels[key] = value;
       if (key === "serving size") labels.servingSize = value;
     }
+    // Some menus declare a per-100-g panel and a separate full pack weight.
+    // Keep the panel basis explicit and never relabel those numbers per pack.
+    const panel = (description || "").slice(0, 2000).toLowerCase().split(/\bper\s*100\s*g\b/);
+    const keysByUnit = new Map([["energy(kcal)", "calories"], ["protein(g)", "protein"],
+      ["carbohydrate(g)", "carbs"], ["carbohydrates(g)", "carbs"], ["fat(g)", "fat"]]);
+    if (panel.length === 2 && !Object.keys(data).length) {
+      const parsed: Record<string, number> = {};
+      const fields = panel[1].replace(/\s+/g, "").matchAll(/(?:^|[:,;|])(energy\(kcal\)|protein\(g\)|carbohydrates?\(g\)|fat\(g\)):(\d+\.\d+|\d+)(?=[,;|]|servingsize|$)/g);
+      for (const field of fields) {
+        const key = keysByUnit.get(field[1]);
+        if (key && Number.isFinite(Number(field[2]))) parsed[key] = Number(field[2]);
+      }
+      if (Object.keys(parsed).length === 4) return { servingSize: "per 100 g", calories: parsed.calories,
+        proteinG: parsed.protein, carbsG: parsed.carbs, fatG: parsed.fat };
+    }
     const read = (keys: string[], energy = false) => {
       for (const src of [data, row, labels]) for (const key of keys) {
         const raw = src[key];
