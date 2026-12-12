@@ -36,6 +36,7 @@ interface FoodDish {
   proteinG?: number;
   carbsG?: number;
   fatG?: number;
+  servingSize?: string;
 }
 
 interface ApifyRestaurant {
@@ -138,7 +139,6 @@ export class ApifySwiggyMapsProvider {
     const { latitude, longitude, query } = input;
 
     console.log("========== FOOD SEARCH START ==========");
-    console.log("User coordinates:", { latitude, longitude });
     console.log("Apify Actor ID:", this.actorId);
     console.log("Menu mode enabled:", true);
 
@@ -199,10 +199,17 @@ export class ApifySwiggyMapsProvider {
         console.log("========== MENU EXTRACTION START ==========");
         console.log("Menu extraction input:", JSON.stringify(menuInput, null, 2));
         console.log("Starting menu scraping...");
-        const menuResults = await this.getRestaurantMenus(restaurantIds);
         // Some actor runs embed real menu records in restaurant results instead of a separate menu dataset.
         const embeddedMenuResults = this.extractEmbeddedMenuItems(restaurants);
-        const allMenuResults = [...menuResults, ...embeddedMenuResults];
+        const menuResults = await this.getRestaurantMenus(restaurantIds).catch(error => {
+          if (!embeddedMenuResults.length) throw error;
+          return [];
+        });
+        const allMenuResults = [
+          ...menuResults.filter(row => !this.hasChildren(row as Record<string, unknown>)),
+          ...this.extractEmbeddedMenuItems(menuResults),
+          ...embeddedMenuResults,
+        ];
         console.log("Raw menu records:", menuResults.length, "embedded:", embeddedMenuResults.length);
         console.log("========== RAW MENU RESULTS ==========");
         console.log("Raw menu record count:", allMenuResults.length);
@@ -361,6 +368,57 @@ export class ApifySwiggyMapsProvider {
       .filter((restaurant) => Boolean(restaurant.id && restaurant.name));
   }
 
+  private readonly childKeys = ["items", "menus", "menuItems", "dishes", "products", "menu", "categories", "itemCards"];
+  private hasChildren(row: Record<string, unknown>) {
+    return this.childKeys.some(key => row[key] != null && typeof row[key] === "object");
+  }
+
+  private identifier(row: Record<string, unknown>, keys: string[]) {
+    for (const key of keys) {
+      const value = row[key];
+      if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+    return undefined;
+  }
+
+  private nutrition(row: Record<string, unknown>) {
+    const nested = row.nutrition ?? row.nutritionalInfo ?? row.nutritionInfo ?? row.nutritionFacts;
+    const data = nested && typeof nested === "object" && !Array.isArray(nested)
+      ? nested as Record<string, unknown> : {};
+    // Only accept complete labelled fields, never numbers from general dish prose.
+    const labels: Record<string, string> = {};
+    const description = typeof nested === "string" ? nested : this.firstString(row, ["description", "itemDescription", "desc"]);
+    for (const part of (description || "").slice(0, 2000).split(/[|;,\n•]/)) {
+      const pair = part.trim().split(":");
+      if (pair.length !== 2) continue;
+      const key = pair[0].trim().toLowerCase();
+      const value = pair[1].trim();
+      if (["calories", "protein", "fat", "carbs", "carbohydrates"].includes(key) && /[a-z]$/i.test(value)) labels[key] = value;
+      if (key === "serving size") labels.servingSize = value;
+    }
+    const read = (keys: string[], energy = false) => {
+      for (const src of [data, row, labels]) for (const key of keys) {
+        const raw = src[key];
+        if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return raw;
+        if (typeof raw !== "string") continue;
+        const match = /^(\d+(?:\.\d+)?)\s*(kcal|calories|g|grams?)?$/i.exec(raw.trim());
+        if (!match || (match[2] && energy !== /^(kcal|calories)$/i.test(match[2]))) continue;
+        const value = Number(match[1]);
+        if (Number.isFinite(value)) return value;
+      }
+      return undefined;
+    };
+    const sizes = ["servingSize", "serving_size", "portionSize", "serving", "per"];
+    return {
+      servingSize: this.firstString(data, sizes) || this.firstString(row, sizes) || labels.servingSize,
+      calories: read(["calories", "caloriesKcal", "energyKcal", "kcal", "energy_kcal"], true),
+      proteinG: read(["proteinG", "protein", "proteins", "protein_g"]),
+      carbsG: read(["carbsG", "carbohydrates", "carbs", "carbohydratesG", "carbs_g"]),
+      fatG: read(["fatG", "fat", "totalFat", "fat_g"]),
+    };
+  }
+
   /** Extract real dish records nested in restaurant-search responses. */
   private extractEmbeddedMenuItems(restaurants: ApifyRestaurant[]): ApifyRestaurant[] {
     const output: ApifyRestaurant[] = [];
@@ -371,33 +429,26 @@ export class ApifySwiggyMapsProvider {
       }
       if (!value || typeof value !== "object") return;
       const item = value as Record<string, unknown>;
-      const name = this.firstString(item, ["name", "dishName", "itemName", "title", "item_name"]);
-      if (name) output.push({
+      const card = item.card as { info?: Record<string, unknown> } | undefined;
+      if (card?.info) return queueItems(card.info, restaurant);
+      const name = this.firstString(item, ["dishName", "itemName", "item_name", "name", "title"]);
+      if (name && !this.hasChildren(item)) output.push({
         ...item,
-        restaurantId: this.firstString(item, ["restaurantId", "restaurant_id", "restaurantID"]) || restaurant.id || restaurant.restaurantId,
+        restaurantId: this.identifier(item, ["restaurantId", "restaurant_id", "restaurantID"]) || this.identifier(restaurant as Record<string, unknown>, ["restaurantId", "restaurant_id", "restaurantID", "id"]),
         restaurantName: this.firstString(item, ["restaurantName", "restaurant_name"]) || restaurant.name || restaurant.restaurantName,
         restaurantUrl: this.firstString(item, ["restaurantUrl", "restaurantURL", "url"]) || restaurant.url || restaurant.restaurantUrl,
       } as ApifyRestaurant);
-      for (const key of ["items", "menus", "menuItems", "dishes", "products", "menu", "categories"]) {
+      for (const key of this.childKeys) {
         if (item[key] !== undefined) queueItems(item[key], restaurant);
       }
     };
     for (const restaurant of restaurants) {
       const raw = restaurant as ApifyRestaurant & Record<string, unknown>;
-      for (const key of ["menus", "menuItems", "dishes", "menu"]) {
+      for (const key of this.childKeys) {
         if (raw[key] !== undefined) queueItems(raw[key], restaurant);
       }
     }
-    const seen = new Set<string>();
-    return output.filter((item) => {
-      const row = item as Record<string, unknown>;
-      const name = this.firstString(row, ["name", "dishName", "itemName", "title", "item_name"]);
-      const restaurantId = this.firstString(row, ["restaurantId", "restaurant_id", "restaurantID"]) || "";
-      const key = `${restaurantId.toLowerCase()}::${(name || "").toLowerCase()}`;
-      if (!name || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    return output;
   }
 
   private normalizeDishes(records: ApifyRestaurant[], restaurants: ApifyRestaurant[]): FoodDish[] {
@@ -407,25 +458,26 @@ export class ApifySwiggyMapsProvider {
     const normalized = records
       .map((raw) => {
         const item = raw as ApifyMenuItem & Record<string, unknown>;
-        const name = this.firstString(item, ["name", "dishName", "itemName", "title", "item_name"]);
-        const rawRestaurantId = this.firstString(item, ["restaurantId", "restaurant_id", "restaurantID", "restaurant_id"]);
+        const name = this.firstString(item, ["dishName", "itemName", "item_name", "name", "title"]);
+        const rawRestaurantId = this.identifier(item, ["restaurantId", "restaurant_id", "restaurantID", "resId"]);
         const restaurantName = this.firstString(item, ["restaurantName", "restaurant", "restaurant_name", "Restaurantname"]);
         const restaurantUrl = this.firstString(item, ["restaurantUrl", "restaurantURL", "url", "LinkrestaurantUrl"]);
-        const matchedRestaurant = restaurants.find((candidate) =>
-          (rawRestaurantId && [candidate.id, candidate.restaurantId].some((value) => value != null && String(value) === rawRestaurantId)) ||
-          (restaurantUrl && [candidate.url, candidate.restaurantUrl, candidate.LinkrestaurantUrl].some((value) => value != null && String(value) === restaurantUrl)) ||
-          (restaurantName && [candidate.name, candidate.restaurantName, candidate.Restaurantname].some((value) =>
-            typeof value === "string" && value.trim().toLowerCase() === restaurantName.trim().toLowerCase()
-          ))
-        );
-        const restaurantId = matchedRestaurant?.id || rawRestaurantId;
-        const id = this.firstString(item, ["id", "dishId", "itemId"]);
+        const matches = restaurants.filter(candidate => {
+          if (rawRestaurantId) return [candidate.id, candidate.restaurantId].some(v => String(v) === rawRestaurantId);
+          if (restaurantUrl) return [candidate.url, candidate.restaurantUrl, candidate.LinkrestaurantUrl].includes(restaurantUrl);
+          return restaurantName && candidate.name?.trim().toLowerCase() === restaurantName.toLowerCase();
+        });
+        if (matches.length !== 1) return null;
+        const matchedRestaurant = matches[0];
+        const restaurantId = matchedRestaurant.id!;
+        const id = this.identifier(item, ["dishId", "itemId", "id"]);
         const price = this.firstNumber(item, ["priceInr", "price", "cost", "itemPrice"]);
         const description = this.firstString(item, ["description", "itemDescription", "desc"]);
         const category = this.firstString(item, ["category", "categoryName", "menuCategory"]);
-        const inStock = item.inStock !== false;
-        if (!name || !inStock) return null;
-        const restaurant = restaurantId ? restaurantMap.get(restaurantId) : matchedRestaurant ? { name: matchedRestaurant.name!, restaurantUrl: matchedRestaurant.url } : undefined;
+        const stock = String(item.inStock ?? item.in_stock ?? item.isAvailable ?? "").trim().toLowerCase();
+        if (!name || ["0", "false", "no", "out of stock", "unavailable"].includes(stock)) return null;
+        const inStock = ["1", "true", "yes", "available", "in stock"].includes(stock) ? true : undefined;
+        const restaurant = restaurantMap.get(restaurantId);
         return {
           id: id || `${restaurantId || "nearby"}-${name}`,
           restaurantId: restaurantId || "unknown",
@@ -438,14 +490,18 @@ export class ApifySwiggyMapsProvider {
           isVeg: this.normalizeVegetarianFlag(item.isVeg ?? item.is_veg ?? item.veg ?? item.vegetarian ?? item.vegOnly ?? item.veg_only),
           inStock,
           imageUrl: this.firstString(item, ["imageUrl", "image", "image_url"]),
-          calories: this.firstNumber(item, ["calories", "caloriesKcal", "energyKcal"]),
-          proteinG: this.firstNumber(item, ["proteinG", "protein", "proteins"]),
-          carbsG: this.firstNumber(item, ["carbsG", "carbohydrates", "carbs"]),
-          fatG: this.firstNumber(item, ["fatG", "fat", "totalFat"]),
+          ...this.nutrition(item),
         };
       })
       .filter((dish) => dish !== null) as FoodDish[];
-    return normalized;
+    const unique = new Map<string, FoodDish>();
+    for (const dish of normalized) {
+      const key = JSON.stringify([dish.restaurantId, dish.id, dish.name, dish.servingSize]);
+      const previous = unique.get(key);
+      const count = (d: FoodDish) => [d.calories, d.proteinG, d.carbsG, d.fatG].filter(Number.isFinite).length;
+      if (!previous || count(dish) > count(previous)) unique.set(key, dish);
+    }
+    return [...unique.values()];
   }
 
   private normalizeVegetarianFlag(value: unknown): boolean | undefined {
@@ -592,15 +648,18 @@ export class ApifySwiggyMapsProvider {
             imageUrl: dish.imageUrl,
             estCalories: dish.calories,
             estProteinG: dish.proteinG,
+            estCarbsG: dish.carbsG,
+            estFatG: dish.fatG,
+            servingSize: dish.servingSize,
           }));
 
         return [{
-          id: r.url || `swiggy-${restaurantName.replace(/\s+/g, "-")}`,
+          id: `swiggy-${r.id}`,
           name: restaurantName,
           distanceKm: distance,
-          rating: Number(r.rating) || 4.0,
+          rating: Number(r.rating) > 0 ? Number(r.rating) : null,
           priceRange: this.estimatePriceRange(r.costForTwo ?? r.deliveryPrice),
-          isOpenNow: typeof r.isOpen === "boolean" ? r.isOpen : true,
+          isOpenNow: typeof r.isOpen === "boolean" ? r.isOpen : null,
           latitude,
           longitude,
           dishes: restaurantDishes,

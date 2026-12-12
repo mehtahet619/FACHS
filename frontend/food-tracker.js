@@ -543,18 +543,29 @@
   async function nearbyWithCoords(latitude, longitude, label) {
     const results = $("food-nearby-results");
     results.innerHTML = "";
-    setStatus("food-nearby-status", "Finding real menu dishes near you and ranking health plus distance…");
+    const dishQuery = $("food-nearby-dish")?.value.trim() || "";
+    setStatus("food-nearby-status", dishQuery ? "Checking nearby menus for " + dishQuery + "…" : "Finding nearby menu dishes…");
     try {
       const result = await api("/food/healthy-nearby", {
         method: "POST",
-        body: { latitude, longitude },
+        body: { latitude, longitude, dishQuery },
         timeoutMs: 150000,
       });
       const recommendations = Array.isArray(result.recommendations) ? result.recommendations : [];
       if (!recommendations.length) {
         const message = result.error || "The live provider returned no menu dishes for this location. No dishes were invented.";
         results.innerHTML = `<p class="food-empty">${esc(message)}</p>`;
-        setStatus("food-nearby-status", "Location: " + label + ". No ranked dishes were returned.", true);
+        if (result.placesToCheck?.length) {
+          results.innerHTML += result.placesToCheck.map(place => {
+            const map = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(place.latitude + "," + place.longitude);
+            const site = /^https:\/\//i.test(place.restaurantUrl || "") ? place.restaurantUrl : "";
+            return `<article class="food-nearby-card"><h3>${esc(place.name)}</h3>
+              <p>${esc(place.locality)} · ${Number(place.distanceKm).toFixed(1)} km</p>
+              <div class="food-nearby-card-footer"><a href="${esc(map)}" target="_blank" rel="noopener noreferrer">Open map ↗</a>
+              ${site ? `<a href="${esc(site)}" target="_blank" rel="noopener noreferrer">Restaurant site ↗</a>` : ""}</div></article>`;
+          }).join("") + '<small>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></small>';
+        }
+        setStatus("food-nearby-status", "Search near " + label);
         return;
       }
       results.innerHTML = recommendations.map((item, index) => {
@@ -565,21 +576,39 @@
         const price = hasPrice ? "₹" + Math.round(Number(item.priceInr)) : "Price unavailable";
         const hasScore = item.healthScore !== null && item.healthScore !== undefined && Number.isFinite(Number(item.healthScore));
         const score = hasScore ? Math.round(Number(item.healthScore)) : null;
-        const proteinValue = item.proteinG ?? item.estProteinG;
-        const caloriesValue = item.calories ?? item.estCalories;
-        const hasProtein = proteinValue !== null && proteinValue !== undefined && Number.isFinite(Number(proteinValue));
-        const hasCalories = caloriesValue !== null && caloriesValue !== undefined && Number.isFinite(Number(caloriesValue));
-        const protein = hasProtein ? `~${Number(proteinValue)} g` : "Not listed";
-        const calories = hasCalories ? `~${Number(caloriesValue)} kcal` : "Not listed";
-        const reasons = Array.isArray(item.reasons) ? item.reasons.map(esc).join(" · ") : "";
+        const nutrient = (value, unit) => Number.isFinite(value) ? value + " " + unit : "Not listed";
+        const protein = nutrient(item.proteinG, "g");
+        const calories = nutrient(item.calories, "kcal");
+        const carbs = nutrient(item.carbsG, "g");
+        const fat = nutrient(item.fatG, "g");
+        const availability = item.isOpenNow === false ? "Reported closed" : item.inStock === true ? "Listed in stock" : "On menu · Check stock";
+        const coords = Number.isFinite(item.latitude) && Number.isFinite(item.longitude);
+        const destination = coords ? item.latitude + "," + item.longitude : [item.restaurantName, item.locality || (label === "your device location" ? "" : label)].filter(Boolean).join(" ");
+        const maps = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(destination);
         const rating = item.restaurantRating !== null && item.restaurantRating !== undefined && Number.isFinite(Number(item.restaurantRating)) ? `★ ${Number(item.restaurantRating).toFixed(1)}` : "";
         const dishName = esc(item.dishName || item.name || "Menu dish");
         const restaurantName = esc(item.restaurantName || "Restaurant");
         const locality = esc(item.locality || "");
-        const confidence = item.nutritionConfidence === "verified" ? "Verified label" : item.nutritionConfidence === "llm_estimated" ? "AI estimate" : "Unverified menu data";
-        return `<article class="food-nearby-card"><div class="food-nearby-card-top"><span class="food-rank">OPTION ${String(index + 1).padStart(2, "0")}</span><span class="food-health-score">${hasScore ? `${score}<small>/100</small>` : "Score n/a"}</span></div><h3>${dishName}</h3><p class="food-nearby-restaurant">${restaurantName}</p><div class="food-nearby-meta"><span>⌖ ${esc(distance)}</span>${rating ? `<span>${esc(rating)}</span>` : ""}<span>${esc(price)}</span></div><div class="food-nearby-nutrition"><div><small>PROTEIN</small><strong>${esc(protein)}</strong></div><div><small>CALORIES</small><strong>${esc(calories)}</strong></div></div><p class="food-nearby-locality">${locality}</p>${reasons ? `<p class="food-nearby-reasons">${reasons}</p>` : ""}<div class="food-nearby-card-footer"><span>${esc(confidence)}</span>${url ? `<a class="food-nearby-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">View menu <span aria-hidden="true">↗</span></a>` : ""}</div><p class="food-nearby-disclaimer">${esc(item.nutritionDisclaimer || "Nutrition may be estimated. Confirm ingredients, serving size and values with the restaurant.")}</p></article>`;
+        const serving = item.servingSize ? "Serving · " + item.servingSize : "Serving size not listed";
+        return `<article class="food-nearby-card">
+          <div class="food-nearby-card-top"><span class="food-rank">${esc(availability)}</span>
+            ${hasScore ? `<span class="food-health-score">${score}<small>/100</small></span>` : ""}</div>
+          <h3>${dishName}</h3><p class="food-nearby-restaurant">${restaurantName}</p>
+          <p class="food-nearby-locality">${locality}</p>
+          <div class="food-nearby-meta"><span>${esc(distance)}</span>${rating ? `<span>${esc(rating)}</span>` : ""}<span>${esc(price)}</span></div>
+          <p class="food-nearby-locality">${esc(serving)}</p>
+          <div class="food-nearby-nutrition">
+            <div><small>CALORIES</small><strong>${calories}</strong></div>
+            <div><small>PROTEIN</small><strong>${protein}</strong></div>
+            <div><small>CARBS</small><strong>${carbs}</strong></div>
+            <div><small>FAT</small><strong>${fat}</strong></div>
+          </div>
+          <div class="food-nearby-card-footer">
+            <a class="food-nearby-link" href="${esc(maps)}" target="_blank" rel="noopener noreferrer">${coords ? "Open map" : "Search Maps"} ↗</a>
+            ${url ? `<a class="food-nearby-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">View menu ↗</a>` : ""}
+          </div><p class="food-nearby-disclaimer">${esc(item.nutritionDisclaimer)}</p></article>`;
       }).join("");
-      setStatus("food-nearby-status", `Location: ${label}. Ranked ${recommendations.length} dishes from ${result.restaurantsFound || "nearby"} restaurants. ${result.ranking || ""}`);
+      setStatus("food-nearby-status", `${label} · ${recommendations.length} ${recommendations.length === 1 ? "dish" : "dishes"} from ${result.restaurantsFound} ${result.restaurantsFound === 1 ? "restaurant" : "restaurants"}. ${result.ranking || ""}`);
     } catch (error) {
       const message = error?.message || "Nearby food search failed.";
       results.innerHTML = `<p class="food-empty">${esc(message)}</p>`;

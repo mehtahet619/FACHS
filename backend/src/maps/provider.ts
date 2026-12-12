@@ -38,6 +38,7 @@ export interface NearbyPlace {
     isVeg?: boolean;
     inStock?: boolean;
     imageUrl?: string;
+    servingSize?: string;
     estCalories?: number;
     estProteinG?: number;
     estCarbsG?: number;
@@ -105,6 +106,7 @@ class OpenStreetMapFoodProvider implements MapsProvider {
       latitude: place.latitude,
       longitude: place.longitude,
       dishes: [],
+      restaurantUrl: place.tags["website:menu"] || place.tags["menu:website"] || place.tags.website || place.tags["contact:website"] || undefined,
       source: "openstreetmap",
       locality: place.address || place.city || undefined,
       cuisines: String(place.tags.cuisine || place.tags.amenity || "Food"),
