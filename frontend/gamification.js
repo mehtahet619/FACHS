@@ -18,10 +18,8 @@
     card.querySelector("#fitos-gamification-level").textContent = "Level " + level + " · Rank #" + rank;
     card.querySelector("#fitos-gamification-progress").style.width = (progress / XP_PER_LEVEL * 100) + "%";
     card.querySelector("#fitos-gamification-next").textContent = (XP_PER_LEVEL - progress) + " XP to next level";
-    card.querySelector("#fitos-gamification-workouts").textContent =
-      "Your total XP is saved to your FACHS account";
     card.querySelector("#fitos-gamification-consistency").textContent =
-      (currentStreak == null ? "Streak unavailable" : currentStreak + " day current streak") + " · XP synced from database";
+      (currentStreak == null ? "Streak unavailable" : currentStreak + "-day streak");
   }
 
   function renderLeaderboard(data, rows) {
@@ -122,37 +120,32 @@
     card.className = "fitos-gamification-card";
     card.setAttribute("aria-label", "FACHS gamification");
     card.innerHTML = `
-      <div class="fitos-gamification-top">
-        <div>
-          <div class="fitos-gamification-eyebrow">FACHS REWARDS</div>
-          <div class="fitos-gamification-xp" id="fitos-gamification-xp">Calculating XP…</div>
-          <div class="fitos-gamification-level" id="fitos-gamification-level">Level 1</div>
-        </div>
-        <div class="fitos-gamification-invite">
-          <div class="fitos-gamification-invite-copy">Akele hi aage badh gaya? Apne doston ko bhi saath le chalo.</div>
-          <div class="fitos-gamification-friends" aria-hidden="true"><span></span><span></span><span></span></div>
-          <button type="button" class="fitos-gamification-share" id="fitos-gamification-share" disabled>Invite friends</button>
-        </div>
+      <div class="reward-line">
+        <span id="fitos-gamification-level">Level 1</span>
+        <button type="button" aria-haspopup="dialog">How to earn XP</button>
       </div>
-      <div class="fitos-gamification-track"><span id="fitos-gamification-progress"></span></div>
-      <div class="fitos-gamification-next" id="fitos-gamification-next">500 XP to next level</div>
-      <div class="fitos-gamification-recent" id="fitos-gamification-workouts">Loading completed workouts…</div>
-      <div class="fitos-gamification-recent" id="fitos-gamification-consistency">Calculating consistency…</div>
-      <p class="fitos-gamification-note" id="fitos-gamification-status" aria-live="polite"></p>
-      <details class="fitos-gamification-rules">
-        <summary>How to earn XP</summary>
-        <ul>
-          <li>Complete a workout <strong>+100 XP</strong></li>
-          <li>Train on a consecutive day <strong>+25 bonus XP</strong></li>
-        </ul>
-      </details>`;
+      <div id="fitos-gamification-xp">…</div>
+      <div class="reward-track"><span id="fitos-gamification-progress"></span></div>
+      <div class="reward-line">
+        <span id="fitos-gamification-next"></span>
+        <span id="fitos-gamification-consistency"></span>
+      </div>
+      <p id="fitos-gamification-status" aria-live="polite"></p>
+      <dialog aria-labelledby="reward-title">
+        <h2 id="reward-title">How to earn XP</h2>
+        <p class="reward-line">Complete a workout <strong>+100 XP</strong></p>
+        <p class="reward-line">Train on a consecutive day <strong>+25 XP</strong></p>
+        <form method="dialog"><button>Done</button></form>
+      </dialog>`;
+    const guide = card.querySelector("dialog");
+    card.querySelector("[aria-haspopup]").addEventListener("click", () => guide.showModal());
     host.appendChild(card);
 
     const board = document.createElement("section");
     board.id = "fitos-private-leaderboard";
     board.className = "fitos-private-leaderboard";
     const heading = document.createElement("h3");
-    heading.textContent = "My friends leaderboard";
+    heading.textContent = "Friends leaderboard";
     board.appendChild(heading);
     const rows = document.createElement("div");
     rows.id = "fitos-private-friend-rows";
@@ -168,7 +161,12 @@
         <button class="btn btn-mint" type="submit">Add friend</button>
         <p role="status"></p>
       </form>`;
-    board.appendChild(addFriend);
+    const invite = document.createElement("button");
+    invite.type = "button";
+    invite.id = "fitos-gamification-share";
+    invite.disabled = true;
+    invite.textContent = "Invite friends";
+    board.append(invite, addFriend);
     host.appendChild(board);
 
     const form = addFriend.querySelector("form");
