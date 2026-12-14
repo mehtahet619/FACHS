@@ -1,0 +1,15 @@
+import { describe, expect, it, vi } from "vitest";
+import type { DatabaseLike } from "../db/types";
+import { adjustPrescription, estimateRecovery, loadRecovery, recoveryAdvice, selectRecoveryCandidates, type RecoverySet } from "../modules/workouts/adaptiveRecovery";
+const now = new Date("2026-12-14T12:00:00Z");
+const row = (n: number, overrides: Partial<RecoverySet> = {}): RecoverySet => ({ workoutExerciseId: "bench", setNumber: n, exerciseId: "bench-press", primaryMuscle: "chest", secondaryMuscles: "triceps,pectorals", weightKg: 50, reps: 10, createdAt: now, ...overrides });
+describe("adaptive recovery", () => {
+  it("does not fabricate recovery with no history", () => { expect(recoveryAdvice(estimateRecovery([], now), "chest").status).toBe("unknown"); });
+  it("counts completed sets once and weights secondary muscles less", () => { const r = estimateRecovery([row(1),row(1),row(2)],now); expect(r.chest.recordedSets).toBe(2); expect(r.chest.readiness).toBeLessThan(r.triceps.readiness!); });
+  it("recovers over time and ignores zero reps, future and stale rows", () => { const fresh=estimateRecovery([row(1)],now); const older=estimateRecovery([row(1)],new Date(now.getTime()+48*3600000)); expect(older.chest.readiness).toBeGreaterThan(fresh.chest.readiness!); expect(estimateRecovery([row(1,{reps:0}),row(2,{createdAt:new Date(now.getTime()+1000)}),row(3,{createdAt:new Date(now.getTime()-169*3600000)})],now).chest.status).toBe("unknown"); });
+  it("counts bodyweight work", () => { expect(estimateRecovery([row(1,{weightKg:null})],now).chest.recordedSets).toBe(1); });
+  it("reduces volume without increasing weight when load is high", () => { const r=estimateRecovery(Array.from({length:8},(_,i)=>row(i+1)),now); const original={sets:4,repRangeLow:8,repRangeHigh:12,suggestedWeightKg:60}; const p=adjustPrescription(original,recoveryAdvice(r,"chest")); expect(p.sets).toBe(2); expect(p.suggestedWeightKg).toBeNull(); expect(p.repRangeHigh).toBeGreaterThanOrEqual(p.repRangeLow); });
+  it("preserves locked muscle groups while preferring less fatigued supporting muscles", () => { const r=estimateRecovery(Array.from({length:8},(_,i)=>row(i+1,{primaryMuscle:"triceps",secondaryMuscles:""})),now); const candidates=[{primaryMuscle:"chest",secondaryMuscles:["triceps"],name:"bench"},{primaryMuscle:"back",name:"row"},{primaryMuscle:"chest",secondaryMuscles:[],name:"fly"}]; expect(selectRecoveryCandidates(candidates,2,r).map(c=>c.name)).toEqual(["fly","row"]); });
+  it("scopes actual logged-set queries to the requesting user", async () => { const all=vi.fn(async () => [row(1)]); const snapshot=await loadRecovery({all} as unknown as DatabaseLike,"user-one",now); expect(all).toHaveBeenCalledWith(expect.stringContaining("WHERE w.userId=? AND ws.completed=1"),"user-one",expect.any(String),now.toISOString()); expect(snapshot.chest.recordedSets).toBe(1); });
+  it("falls back to unknown readiness if history cannot be loaded", async () => { const all=vi.fn(async () => { throw new Error("unavailable"); }); expect((await loadRecovery({all} as unknown as DatabaseLike,"user-one",now)).chest.status).toBe("unknown"); });
+});
