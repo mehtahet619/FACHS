@@ -2375,6 +2375,7 @@ function renderWorkout(workout, plan) {
           <div class="workout-tags"><span>Muscle: ${escapeWorkoutText(exercise.muscle || exercise.primaryMuscle || "Full body")}</span><span>Machine: ${escapeWorkoutText(equipment)}</span></div>
           <div class="workout-target"><strong>${active.targetSets} sets</strong><span>${low}–${high} reps each</span><span>Set ${active.nextSetNumber} of ${active.targetSets}</span></div>
           ${exercise.instructions ? `<p class="workout-instructions">${escapeWorkoutText(exercise.instructions)}</p>` : ""}
+          ${exercise.recovery?.recoveryNote ? `<p class="workout-instructions">${escapeWorkoutText(exercise.recovery.recoveryNote)}</p>` : ""}
           <div class="workout-set-log">
             <div class="workout-eyebrow">LOG SET ${active.nextSetNumber}</div>
             <p>Choose your reps${isBodyweight ? "; weight is optional." : " and the weight you used."}</p>
