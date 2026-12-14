@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db, nowIso } from "../../db/client";
 import { requireAuth, AuthedRequest } from "../../common/auth";
 import { ensureExerciseRows, generateWorkout, musclesForFocus } from "./workoutGenerator";
+import { loadRecovery, recoveryAdvice } from "./adaptiveRecovery";
 import { exerciseFamilyKey, getAiExerciseFallback, validateUncataloguedExercise, type RecommendedExercise } from "./exerciseAiFallback";
 import { loadExerciseWithLinks } from "../exercises/substitutionEngine";
 import { exerciseRecommendationService } from "./exerciseRecommendation";
@@ -386,7 +387,7 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
         return res.status(503).json({ error: "EQUIPMENT_DETECTION_FAILED", message: "Equipment detection is temporarily unavailable." });
       }
       if (!detection.configured) return res.status(503).json({ error: "EQUIPMENT_DETECTION_FAILED", message: "Equipment detection is temporarily unavailable." });
-      names = detection.detections.map((d) => d.equipmentName);
+      names = detection.detections.filter(d => d.confidence >= 0.35).map(d => d.equipmentName);
     }
     if (!names?.length) {
       return res.status(400).json({ error: "SCANNED_EQUIPMENT_REQUIRED", message: "Provide a photo or detected equipment names for SCANNED mode." });
@@ -430,11 +431,12 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
   if (existingWorkout && !parsed.data.replaceExisting) {
 // Return the existing workout with its exercises
   const existingExercises = await db.all<any>(
-    `SELECT we.*, e.name, e.primaryMuscle, e.instructions, e.defaultSets, e.repRangeLow, e.repRangeHigh
+    `SELECT we.*, e.name, e.primaryMuscle, e.secondaryMuscles, e.instructions, e.defaultSets
      FROM WorkoutExercise we JOIN Exercise e ON e.id = we.exerciseId
      WHERE we.workoutId = ? ORDER BY we.orderIndex ASC`,
     existingWorkout.id
   );
+  const existingRecovery = await loadRecovery(db, userId);
   const existingPrimaryMuscles = await db.all<{ exerciseId: string; name: string }>(
     `SELECT em.exerciseId,m.name FROM ExerciseMuscle em JOIN Muscle m ON m.id=em.muscleId WHERE em.role='PRIMARY'`,
   );
@@ -454,6 +456,7 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
       muscle: primaryMuscle,
       machine: equipmentRequired[0] ?? "Bodyweight",
       instructions: ex.instructions,
+      recovery: recoveryAdvice(existingRecovery, primaryMuscle, (ex.secondaryMuscles || "").split(",")),
       targetSets: ex.targetSets,
       repRangeLow: ex.repRangeLow,
       repRangeHigh: ex.repRangeHigh,
@@ -483,6 +486,7 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
       repRangeLow: exercise.repRangeLow,
       repRangeHigh: exercise.repRangeHigh,
       suggestedWeightKg: null,
+      recovery: exercise.recovery,
       wasSubstituted: false,
       equipmentRequired: exercise.equipmentRequired,
       equipmentName: exercise.equipmentRequired[0] ?? "Bodyweight",
@@ -656,6 +660,7 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
       repRangeLow: exercise.repRangeLow,
       repRangeHigh: exercise.repRangeHigh,
       suggestedWeightKg: exercise.suggestedWeightKg,
+      recovery: exercise.recovery,
       wasSubstituted: exercise.wasSubstituted,
       originalExerciseName: exercise.originalExerciseName,
       equipmentRequired: exercise.equipmentRequired,
@@ -690,6 +695,10 @@ workoutRouter.get("/exercises-for-next", async (req: AuthedRequest, res) => {
     equipmentRequired: ex.equipmentRequired,
     equipmentName: ex.machine,
     requiresEquipment: ex.requiresEquipment,
+    recovery: ex.recovery,
+    targetSets: ex.sets,
+    repRangeLow: ex.repRangeLow,
+    repRangeHigh: ex.repRangeHigh,
   }));
   return res.json({
     workoutUnit: next,
@@ -743,6 +752,7 @@ workoutRouter.get("/today", async (req: AuthedRequest, res) => {
     sets.push({ setNumber: set.setNumber, weightKg: set.weightKg, reps: set.reps });
     loggedSetsByExercise.set(set.workoutExerciseId, sets);
   }
+  const currentRecovery = await loadRecovery(db, userId);
   // Helper function to serialize exercise consistently
   async function serializeExercise(exercise: any, equipmentRequired: string[], requiresEquipment: boolean) {
     const exerciseName = exercise.exerciseName;
@@ -778,6 +788,7 @@ workoutRouter.get("/today", async (req: AuthedRequest, res) => {
       repRangeHigh: exercise.repRangeHigh,
       status: exercise.status,
       painReported: !!exercise.painReported,
+      recovery: recoveryAdvice(currentRecovery, primaryMuscle, (exercise.secondaryMuscles || "").split(",")),
       completedSets: loggedSetsByExercise.get(exercise.id) ?? [],
       equipmentRequired,
       equipmentName: equipmentRequired[0] ?? "Bodyweight",
