@@ -7,6 +7,9 @@ import { getEquipmentVisionProvider } from "../../vision/equipmentVisionProvider
 import { ensureCanonicalEquipmentCatalog } from "./catalog";
 import { recordEquipmentFeedback, recordEquipmentInference } from "../../vision/equipmentMetrics";
 import { runPeopleCountingWorkflow } from "../../vision/peopleCountingWorkflowProvider";
+import { adjustPrescription, groupKey, loadRecovery, recoveryAdvice, recoveryScore } from "../workouts/adaptiveRecovery";
+import { getPlanState, nextUnit } from "../workouts/plan";
+import { primaryMuscleMatchesTarget } from "../workouts/muscleTaxonomy";
 
 export const equipmentRouter = Router();
 
@@ -378,39 +381,35 @@ equipmentRouter.post("/detect", requireAuth, async (req: AuthedRequest, res) => 
     });
   }
 
-  const detectedNames = result.detections.map((d) => d.equipmentName);
-
-  // Exercises fully performable with exactly the detected equipment set
-  // (a subset check: every equipment row the exercise needs must be among
-  // what was detected).
-  const candidateExercises = await db.all<any>(`SELECT * FROM Exercise`);
-  const suggested: any[] = [];
-  const seenMuscles = new Set<string>();
-
-  for (const ex of candidateExercises) {
-    const required = await db.all<{ name: string }>(
-      `SELECT eq.name FROM ExerciseEquipment ee JOIN Equipment eq ON eq.id = ee.equipmentId WHERE ee.exerciseId = ?`,
-      ex.id
-    );
-    const requiredNames = required.map((r) => r.name);
-    const performable = requiredNames.every((n) => detectedNames.includes(n));
-    if (!performable) continue;
-    // One suggestion per muscle group so the result reads like a mini
-    // workout, not a dump of every matching row.
-    if (seenMuscles.has(ex.primaryMuscle)) continue;
-    seenMuscles.add(ex.primaryMuscle);
-    suggested.push({
-      exerciseId: ex.id,
-      name: ex.name,
-      primaryMuscle: ex.primaryMuscle,
-      difficulty: ex.difficulty,
-      sets: ex.defaultSets,
-      repRangeLow: ex.repRangeLow,
-      repRangeHigh: ex.repRangeHigh,
-      howTo: ex.instructions,
-      equipmentUsed: requiredNames,
-    });
+  const detectedNames = new Set(result.detections.filter(d => d.confidence >= 0.35).map(d => d.equipmentName));
+  const userId = (req as AuthedRequest).userId!;
+  const [candidateExercises, links, snapshot, plan] = await Promise.all([
+    db.all<any>(`SELECT * FROM Exercise`),
+    db.all<{ exerciseId: string; name: string }>(`SELECT ee.exerciseId, eq.name FROM ExerciseEquipment ee JOIN Equipment eq ON eq.id=ee.equipmentId`),
+    loadRecovery(db, userId), getPlanState(db, userId),
+  ]);
+  const targets = plan && plan.cycleStatus !== "COMPLETED" ? nextUnit(plan)?.muscles ?? [] : [];
+  const equipmentByExercise = new Map<string, string[]>();
+  for (const link of links) {
+    const names = equipmentByExercise.get(link.exerciseId) ?? [];
+    names.push(link.name); equipmentByExercise.set(link.exerciseId, names);
   }
+  const ranked = candidateExercises.flatMap(ex => {
+    if (targets.length && !targets.some(target => primaryMuscleMatchesTarget(target, ex.primaryMuscle))) return [];
+    const requiredNames = equipmentByExercise.get(ex.id) ?? [];
+    if (!requiredNames.length || !requiredNames.every(name => detectedNames.has(name))) return [];
+    const recovery = recoveryAdvice(snapshot, ex.primaryMuscle, (ex.secondaryMuscles || "").split(","));
+    const prescription = adjustPrescription({ sets: ex.defaultSets, repRangeLow: ex.repRangeLow, repRangeHigh: ex.repRangeHigh }, recovery);
+    return [{ exerciseId: ex.id, name: ex.name, primaryMuscle: ex.primaryMuscle,
+      difficulty: ex.difficulty, ...prescription, howTo: ex.instructions,
+      equipmentUsed: requiredNames, recovery }];
+  }).sort((a,b) => recoveryScore(b.recovery)-recoveryScore(a.recovery) || String(a.name).localeCompare(String(b.name)));
+  const seenMuscles = new Set<string>();
+  const suggested = ranked.filter(ex => {
+    const key = groupKey(ex.primaryMuscle);
+    if (seenMuscles.has(key)) return false;
+    seenMuscles.add(key); return true;
+  });
 
   return res.json({
     configured: true,
