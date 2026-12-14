@@ -38,6 +38,7 @@ function memoryDatabase(): { db: DatabaseLike; exercises: any[]; equipment: any[
   const db = {
     async all<T>(sql: string, ..._params: unknown[]): Promise<T[]> {
       queries.push(sql);
+      if (sql.includes("FROM WorkoutSet ws JOIN WorkoutExercise we")) return [];
       if (sql.includes("SELECT equipmentId FROM UserEquipment")) return [];
       if (sql.includes("SELECT e.name, ea.alias FROM Equipment")) return [];
       if (sql.includes("SELECT id,name,defaultSets,repRangeLow,repRangeHigh FROM Exercise")) return exercises as T[];
