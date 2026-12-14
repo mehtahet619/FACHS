@@ -1106,7 +1106,10 @@ const VisionCoach = {
         this.renderEquipmentState(
           this.stableEquipment.length ? "Equipment recognized" : "Equipment not confidently recognized. Please point the camera at the equipment.",
           this.stableEquipment,
-          result.suggestedExercises || [],
+          (result.suggestedExercises || []).filter(exercise => {
+            const stable = new Set(this.stableEquipment.map(item => item.equipmentName));
+            return (exercise.equipmentUsed || []).length > 0 && exercise.equipmentUsed.every(name => stable.has(name));
+          }),
         );
       }
     } catch (_error) {
@@ -1156,12 +1159,25 @@ const VisionCoach = {
     resultsEl.innerHTML = detections
       .map((detection) => `<span class="pill" style="margin:6px 6px 0 0; display:inline-block;">${detection.equipmentName} · ${Math.round(detection.confidence * 100)}%</span>`)
       .join("");
-    recommendationsEl.innerHTML = recommendations.length
-      ? `<div class="card-label" style="margin-top:12px;">Recommended with this equipment</div>${recommendations
-          .slice(0, 4)
-          .map((exercise) => `<div class="exercise-meta">${exercise.name} · ${exercise.sets} × ${exercise.repRangeLow}-${exercise.repRangeHigh}</div>`)
-          .join("")}`
-      : "";
+    recommendationsEl.replaceChildren();
+    if (recommendations.length) {
+      const heading = document.createElement("div");
+      heading.className = "card-label";
+      heading.style.marginTop = "12px";
+      heading.textContent = "Recommended with this equipment and your recent training";
+      recommendationsEl.appendChild(heading);
+      recommendations.slice(0, 4).forEach(exercise => {
+        const item = document.createElement("div");
+        item.className = "exercise-meta";
+        item.textContent = exercise.name + " · " + exercise.sets + " × " + exercise.repRangeLow + "-" + exercise.repRangeHigh;
+        if (exercise.recovery?.recoveryNote) {
+          const note = document.createElement("div");
+          note.textContent = exercise.recovery.recoveryNote;
+          item.appendChild(note);
+        }
+        recommendationsEl.appendChild(item);
+      });
+    }
   },
 
   drawSkeleton(lm) {

@@ -2,9 +2,16 @@ import { Router } from "express";
 import { db } from "../../db/client";
 import { requireAuth, AuthedRequest } from "../../common/auth";
 import { muscleRecoveryService } from "../workouts/muscleRecovery";
+import { loadRecovery } from "../workouts/adaptiveRecovery";
 
 export const musclesRouter = Router();
 musclesRouter.use(requireAuth);
+
+// Readiness based on actual completed sets; missing history is unknown.
+musclesRouter.get("/adaptive-status", async (req: AuthedRequest, res) => {
+  const snapshot = await loadRecovery(db, req.userId!);
+  return res.json({ readiness: Object.values(snapshot), model: "logged-load-heuristic-v1", estimated: true });
+});
 
 // Get muscle readiness status for all muscles
 musclesRouter.get("/status", async (req: AuthedRequest, res) => {

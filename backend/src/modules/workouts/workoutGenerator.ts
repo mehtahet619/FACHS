@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseLike } from "../../db/types";
 import { canonicalMuscleKey } from "./muscleTaxonomy";
+import { adjustPrescription, loadRecovery, recoveryAdvice, selectRecoveryCandidates, type RecoveryAdvice } from "./adaptiveRecovery";
 import { exerciseFamilyKey, getAiExerciseFallback, type ExerciseFallbackEquipment, type RecommendedExercise } from "./exerciseAiFallback";
 import { exerciseRecommendationService } from "./exerciseRecommendation";
 
@@ -17,6 +18,7 @@ export interface GeneratedExercise {
   repRangeLow: number;
   repRangeHigh: number;
   suggestedWeightKg: number | null;
+  recovery?: RecoveryAdvice;
   wasSubstituted: boolean;
   originalExerciseName?: string;
   equipmentRequired: string[]; // equipment names required for this exercise
@@ -269,11 +271,14 @@ export async function generateWorkout(
 
 
   const requestedCount = exerciseCountForDuration(durationMin);
+  const recoverySnapshot = await loadRecovery(database, userId);
+  const hasRecoveryData = Object.values(recoverySnapshot).some(m => m.readiness !== null);
+  const candidateCount = hasRecoveryData ? requestedCount + 2 : requestedCount;
   const fallbackEquipment = await getFallbackEquipment(database, equipmentMode, availableEquipmentIds);
   let aiExercises = await getAiExerciseFallback({
     targetMuscles: unitMuscles,
     sessionDurationMinutes: durationMin,
-    count: requestedCount,
+    count: candidateCount,
     equipment: fallbackEquipment,
     excludedExerciseNames: options?.excludedExerciseNames,
     excludedFamilyKeys: options?.excludedExerciseFamilyKeys,
@@ -285,7 +290,7 @@ export async function generateWorkout(
   // catalogue. Duplicate model suggestions must never make a valid workout fail.
   const seenMovementFamilies = new Set<string>();
   const seenExerciseNames = new Set<string>();
-  const selectedExercises = aiExercises.filter((exercise) => {
+  let selectedExercises = aiExercises.filter((exercise) => {
     const nameKey = normalizeExerciseValue(exercise.exercise);
     const familyKey = normalizeExerciseValue(exerciseFamilyKey(exercise.exercise));
     if (!nameKey || !familyKey || seenExerciseNames.has(nameKey) || seenMovementFamilies.has(familyKey)) return false;
@@ -341,6 +346,14 @@ export async function generateWorkout(
     }
   }
 
+  const knownAnatomy = hasRecoveryData ? await database.all<{ name: string; secondaryMuscles: string | null }>(`SELECT name, secondaryMuscles FROM Exercise`) : [];
+  const secondaryByName = new Map(knownAnatomy.map(row => [normalizeExerciseValue(row.name), row.secondaryMuscles]));
+  selectedExercises = selectedExercises.map(exercise => ({ ...exercise,
+    secondaryMuscles: secondaryByName.has(normalizeExerciseValue(exercise.exercise))
+      ? (secondaryByName.get(normalizeExerciseValue(exercise.exercise)) ?? "").split(",").map(s => s.trim()).filter(Boolean)
+      : exercise.secondaryMuscles,
+  }));
+  selectedExercises = selectRecoveryCandidates(selectedExercises, requestedCount, recoverySnapshot);
   if (selectedExercises.length !== requestedCount) {
     throw new Error(
       `FACHS could only find ${selectedExercises.length} unique compatible exercises; ${requestedCount} were requested. Add more exercises or equipment to your catalogue.`
@@ -350,15 +363,21 @@ export async function generateWorkout(
   const generated = await Promise.all(selectedExercises.map(async (exercise): Promise<GeneratedExercise> => {
     const exerciseRecord = exerciseIds.get(exercise.sourceIndex);
     if (!exerciseRecord) throw new Error(`No database exercise record was created for AI exercise ${exercise.exercise}.`);
+    const knownSecondary = secondaryByName.get(normalizeExerciseValue(exercise.exercise));
+    const recovery = recoveryAdvice(recoverySnapshot, exercise.primaryMuscle, secondaryByName.has(normalizeExerciseValue(exercise.exercise)) ? (knownSecondary ?? "").split(",").map(s => s.trim()).filter(Boolean) : exercise.secondaryMuscles);
+    const prescription = adjustPrescription({
+      sets: exercise.sets ?? exerciseRecord.sets,
+      repRangeLow: exercise.repRangeLow ?? exerciseRecord.repRangeLow,
+      repRangeHigh: exercise.repRangeHigh ?? exerciseRecord.repRangeHigh,
+      suggestedWeightKg: await suggestNextWeight(database, userId, exerciseRecord.id),
+    }, recovery);
     return {
       exerciseId: exerciseRecord.id,
       exerciseName: exercise.exercise,
       primaryMuscle: exercise.primaryMuscle,
       instructions: exercise.instructions ?? "",
-      sets: exercise.sets ?? exerciseRecord.sets,
-      repRangeLow: exercise.repRangeLow ?? exerciseRecord.repRangeLow,
-      repRangeHigh: exercise.repRangeHigh ?? exerciseRecord.repRangeHigh,
-      suggestedWeightKg: await suggestNextWeight(database, userId, exerciseRecord.id),
+      ...prescription,
+      recovery,
       wasSubstituted: false,
       equipmentRequired: [exercise.machine],
       requiresEquipment: normalizeExerciseValue(exercise.machine) !== "bodyweight",

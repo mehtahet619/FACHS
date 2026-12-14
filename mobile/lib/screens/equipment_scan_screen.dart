@@ -212,6 +212,8 @@ class _EquipmentScanScreenState extends State<EquipmentScanScreen> {
                         Text(ex["name"], style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                         Text("${ex["primaryMuscle"]} · ${ex["sets"]} sets × ${ex["repRangeLow"]}-${ex["repRangeHigh"]} reps",
                             style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                        if (ex["recovery"] is Map && ex["recovery"]["recoveryNote"] is String)
+                          Text(ex["recovery"]["recoveryNote"], style: const TextStyle(color: AppColors.muted, fontSize: 12)),
                         Text(ex["howTo"], style: const TextStyle(color: AppColors.muted, fontSize: 12)),
                       ],
                     ),
