@@ -115,8 +115,8 @@ const shell = html.slice(shellStart, shellEnd);
 if (/<script\b/i.test(shell)) throw new Error("Unexpected application shell script");
 html = html.slice(0, shellStart) + '<template id="fachs-app-shell">' + shell + '</template>\n<script>if (window.FACHS_FULL_APP) { const shell = document.getElementById("fachs-app-shell"); shell.replaceWith(shell.content); }</script>\n' + html.slice(shellEnd);
 
-// Delay the existing video until visible, keeping the original player.
-html = replaceRequired(html, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/Y5rbpn0z6Ow"/, 'data-fachs-video="https://www.youtube-nocookie.com/embed/Y5rbpn0z6Ow"');
+// Keep the native iframe src and loading="lazy" intact. Video playback must
+// not depend on the route bootstrap script or a custom visibility observer.
 const oldStart = html.indexOf(firstScript);
 const oldEnd = html.indexOf("</body>", oldStart);
 if (oldStart < 0 || oldEnd <= oldStart) throw new Error("FACHS script boundaries changed");
@@ -134,10 +134,8 @@ const fullScripts = full.map(tag => ({
   src: tag[1].split("?")[0] === "app.js" ? "/app.js?v=" + appVersion : tag[1],
   integrity: tag[2].match(/integrity="([^"]+)"/)?.[1] || "",
 }));
-const version = require("node:crypto").createHash("sha256").update(publicJs).update(JSON.stringify(fullScripts)).digest("hex").slice(0,12);
+const version = require("node:crypto").createHash("sha256").update(publicJs).update(JSON.stringify(fullScripts)).update("native-walkthrough-video-v1").digest("hex").slice(0,12);
 const bootstrap = '(() => {\n' +
-  'const video = document.querySelector("[data-fachs-video]");\n' +
-  'if (video) { const load = () => { video.src = video.dataset.fachsVideo; delete video.dataset.fachsVideo; }; if ("IntersectionObserver" in window) { const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) { load(); observer.disconnect(); } }); observer.observe(video); } else { load(); } }\n' +
   'const scripts = window.FACHS_FULL_APP ? ' + JSON.stringify(fullScripts) + ' : [{src:"/landing-public.js?v=' + version + '"}];\n' +
   'for (const item of scripts) { const script = document.createElement("script"); script.async = false; script.src = item.src; if (item.integrity) { script.integrity = item.integrity; script.crossOrigin = "anonymous"; } document.body.append(script); }\n' +
   '})();\n';
