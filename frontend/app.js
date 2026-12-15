@@ -1464,7 +1464,7 @@ async function loadWorkout() {
   renderWorkoutSyncPreview(el, cached?.plan, cached?.workout);
   reminder?.replaceChildren();
   renderWorkoutRecovery(null, null);
-  let plan = null, recovery = null, recoveryFailed = false;
+  let plan = null, recovery = null, recoveryFailed = false, criticalFailed = false;
   const recoveryRequest = Api.get("/muscles/adaptive-status").then(data => {
     if (!current()) return;
     recovery = data;
@@ -1477,7 +1477,7 @@ async function loadWorkout() {
   const historyRequest = Api.get("/workouts/history").catch(() => null);
   try {
     const planRequest = Api.get("/workouts/plan").then(data => {
-      if (current()) {
+      if (current() && !criticalFailed) {
         plan = data;
         renderWorkoutSyncPreview(el, plan, cached?.workout);
         if (recovery) renderWorkoutRecovery(recovery, plan);
@@ -1511,6 +1511,7 @@ async function loadWorkout() {
       reminder.innerHTML = shouldShowWorkoutMissing(plan, history, gymStatus) ? renderWorkoutMissingNotice() : "";
     });
   } catch (error) {
+    criticalFailed = true;
     if (!current()) return;
     el.innerHTML = `<section class="card"><p class="card-sub">${escapeWorkoutText(error.message || "Could not sync your workout.")}</p><button class="btn btn-outline" type="button" id="retry-workout-sync">Try again</button></section>`;
     $("retry-workout-sync")?.addEventListener("click", () => void loadWorkout());
