@@ -54,8 +54,37 @@ const siteFiles = [
 for (const filename of siteFiles) {
   const filePath = path.join(__dirname, "..", "frontend", filename);
   const siteSource = fs.readFileSync(filePath, "utf8");
-  fs.writeFileSync(filePath, siteSource.replaceAll("https://adaptive-fit-web.onrender.com", publicSiteOrigin), "utf8");
+  // The production domain is the source default; support alternate build origins.
+  const normalized = siteSource.replace(/https:\/\/(?:adaptive-fit-web\.onrender\.com|fachs\.fit)(?=\/|["'\s<]|$)/g, publicSiteOrigin);
+  fs.writeFileSync(filePath, normalized, "utf8");
 }
+
+// Fail the build if public crawl signals disagree. Private routes remain noindex.
+const publicPages = [
+  ["index.html", "/"],
+  ["workout-planner.html", "/workout-planner"],
+  ["about-fachs.html", "/about-fachs"],
+  ["terms.html", "/terms"],
+  ["privacy.html", "/privacy"],
+];
+const seoDir = path.join(__dirname, "..", "frontend");
+const readSeo = filename => fs.readFileSync(path.join(seoDir, filename), "utf8");
+const sitemapUrls = [...readSeo("sitemap.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
+const expectedUrls = publicPages.map(([, route]) => publicSiteOrigin + route);
+if (sitemapUrls.length !== expectedUrls.length || expectedUrls.some(url => !sitemapUrls.includes(url))) {
+  throw new Error("FACHS sitemap does not match canonical public pages");
+}
+if (!readSeo("robots.txt").split(/\r?\n/).includes("Sitemap: " + publicSiteOrigin + "/sitemap.xml")) {
+  throw new Error("FACHS robots.txt sitemap origin mismatch");
+}
+for (const [filename, route] of publicPages) {
+  const html = readSeo(filename);
+  if (!html.includes('<link rel="canonical" href="' + publicSiteOrigin + route + '" />') ||
+      !/<meta name="robots" content="index, follow(?:, [^"]+)?"\s*\/>/.test(html)) {
+    throw new Error("FACHS canonical or indexability mismatch: " + filename);
+  }
+}
+console.log("Validated canonical crawl signals for all five public pages.");
 
 // Redirect legacy Render page URLs to the verified public origin, without
 // changing Render's host-independent rewrite rules or affecting local builds.
