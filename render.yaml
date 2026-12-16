@@ -100,6 +100,12 @@ services:
       - path: /*
         name: Cache-Control
         value: no-cache, no-store, must-revalidate
+      - path: /sitemap.xml
+        name: Content-Type
+        value: application/xml; charset=utf-8
+      - path: /robots.txt
+        name: Content-Type
+        value: text/plain; charset=utf-8
       - path: /login
         name: X-Robots-Tag
         value: noindex, nofollow

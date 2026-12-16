@@ -127,14 +127,14 @@ function replaceRequired(source, pattern, replacement) {
   if (!pattern.test(source)) throw new Error("FACHS landing marker missing: " + pattern);
   return source.replace(pattern, replacement);
 }
-const routeSetup = '<script>window.FACHS_FULL_APP = location.pathname !== "/" || new URLSearchParams(location.search).has("invite"); try { window.FACHS_FULL_APP = window.FACHS_FULL_APP || sessionStorage.getItem("fitos_open_rewards_after_invite") === "1"; } catch { window.FACHS_FULL_APP = true; }</script>';
+const routeSetup = '<script>window.FACHS_FULL_APP = location.pathname !== "/" || new URLSearchParams(location.search).has("invite"); try { window.FACHS_FULL_APP = window.FACHS_FULL_APP || sessionStorage.getItem("fitos_open_rewards_after_invite") === "1"; } catch { /* Keep the URL-based route decision when storage is unavailable. */ }</script>';
 html = replaceRequired(html, /<link rel="stylesheet" href="styles\.css[^"]*" \/>/, tag => routeSetup + "\n" + tag);
 html = replaceRequired(html, /<link rel="stylesheet" href="https:\/\/unpkg\.com\/leaflet@1\.9\.4\/dist\/leaflet\.css"[^>]*\/>/, "");
 html = replaceRequired(html, /<link rel="stylesheet" href="food-tracker\.css[^"]*" \/>/, "");
 const conditionalCss = '<script>if (window.FACHS_FULL_APP) { for (const item of [{href:"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",integrity:"sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="},{href:"/food-tracker.css?v=fitos-food-ui-v3"}]) { const link=document.createElement("link"); link.rel="stylesheet"; link.href=item.href; if(item.integrity){link.integrity=item.integrity;link.crossOrigin="anonymous";} document.head.append(link); } }</script>';
 html = replaceRequired(html, /<script type="application\/ld\+json">/, conditionalCss + '\n<script type="application/ld+json">');
 
-// Inert markup prevents unused protected screens from occupying the live DOM.
+// Separate protected-screen markup from the initial HTML response.
 const firstScript = '<script src="https://cdnjs.cloudflare.com/ajax/libs/jsqr/1.4.0/jsQR.js">';
 const shellStart = html.indexOf("<!-- ============ PUBLIC HELP CENTER ============ -->");
 const scriptsStart = html.indexOf(firstScript, shellStart);
@@ -142,7 +142,26 @@ const shellEnd = html.lastIndexOf("</div>", scriptsStart);
 if (shellStart < 0 || scriptsStart < 0 || shellEnd <= shellStart) throw new Error("FACHS application shell boundaries changed");
 const shell = html.slice(shellStart, shellEnd);
 if (/<script\b/i.test(shell)) throw new Error("Unexpected application shell script");
-html = html.slice(0, shellStart) + '<template id="fachs-app-shell">' + shell + '</template>\n<script>if (window.FACHS_FULL_APP) { const shell = document.getElementById("fachs-app-shell"); shell.replaceWith(shell.content); }</script>\n' + html.slice(shellEnd);
+// Publish application markup separately. Only app/invite routes request it.
+// A same-origin parser-blocking loader preserves the existing DOM-before-app.js
+// initialization contract; the ordinary homepage never downloads this asset.
+const shellMarker = "<!-- FACHS client application entry -->";
+const shellVersion = require("node:crypto").createHash("sha256").update(shell).digest("hex").slice(0,12);
+const shellName = "app-shell-" + shellVersion + ".js";
+const shellSource = "document.currentScript.insertAdjacentHTML('beforebegin', " + JSON.stringify(shell) + ");\n";
+new (require("node:vm").Script)(shellSource);
+fs.writeFileSync(path.join(frontendDir, shellName), shellSource, "utf8");
+const scriptTag = '<script src="/' + shellName + '"></script>';
+const shellLoader = '<script>if (window.FACHS_FULL_APP) document.write(' + JSON.stringify(scriptTag).replace(/<\//g, "<\\/") + ');</script>';
+html = html.slice(0, shellStart) + shellMarker + "\n" + shellLoader + "\n" + html.slice(shellEnd);
+if (html.includes('id="screen-auth"') || html.includes('id="today-greeting"') || html.includes('id="not-found-title"') || html.includes('id="login-otp-email-masked"') || html.includes('<template id="fachs-app-shell">') || html.includes(shell)) {
+  throw new Error("Application markup leaked into public HTML");
+}
+const mainNav = html.match(/<nav id="site-navigation"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || "";
+for (const route of ["/workout-planner", "/about-fachs"]) {
+  if (!mainNav.includes('href="' + route + '"')) throw new Error("Missing public navigation link: " + route);
+}
+console.log("Validated clean public markup and separate application shell.");
 
 // Delay the existing video until visible, keeping the original player.
 html = replaceRequired(html, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/Y5rbpn0z6Ow"/, 'data-fachs-video="https://www.youtube-nocookie.com/embed/Y5rbpn0z6Ow"');
@@ -226,8 +245,8 @@ async function optimizeLandingAssets() {
     const logos = await Promise.all([96, 192].map(w => variant(sourceLogo, "logo-responsive", w, 100, true)));
     const srcset = list => [...new Map(list.map(x => [x.width, x])).values()].map(x => x.url + " " + x.width + "w").join(", ");
     let page = fs.readFileSync(indexPath, "utf8");
-    const split = page.indexOf('<template id="fachs-app-shell">');
-    if (split < 0) throw new Error("Missing application template");
+    const split = page.indexOf(shellMarker);
+    if (split < 0) throw new Error("Missing application entry marker");
     let publicPage = page.slice(0, split);
     const privatePage = page.slice(split);
     const gymSizes = "(max-width: 720px) calc(100vw - 36px), (max-width: 1000px) 45vw, 620px";

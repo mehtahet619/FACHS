@@ -7,6 +7,8 @@ const port = Number(process.env.FRONTEND_PORT || 5173);
 const types = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
   ".ico": "image/x-icon",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
@@ -24,8 +26,9 @@ http.createServer((req, res) => {
   if (file !== root && !file.startsWith(`${root}${path.sep}`)) {
     res.writeHead(403).end("Forbidden"); return;
   }
-  if (pathname === "/") file = path.join(root, "index.html");
-  if (!path.extname(pathname)) file = path.join(root, "index.html");
+  const publicPages = new Map([["/", "index.html"], ["/workout-planner", "workout-planner.html"], ["/about-fachs", "about-fachs.html"], ["/terms", "terms.html"], ["/privacy", "privacy.html"], ["/404", "404.html"]]);
+  if (publicPages.has(pathname)) file = path.join(root, publicPages.get(pathname));
+  else if (!path.extname(pathname)) file = path.join(root, "index.html");
 
   fs.readFile(file, (error, content) => {
     if (error) { res.writeHead(404).end("Not found"); return; }
