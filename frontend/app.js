@@ -61,10 +61,10 @@ function renderScanResult(area, result, onResult) {
   const uniqueNames = Array.from(new Set(names));
 
   const detectionsHtml = result.detections
-    .map((d) => `<span class="pill" style="margin-right:6px; margin-bottom:6px;">${d.equipmentName} · ${Math.round(d.confidence * 100)}%</span>`)
+    .map((d) => `<span class="pill" style="margin-right:6px; margin-bottom:6px;">${escapeWorkoutText(d.equipmentName)} · ${Math.round(d.confidence * 100)}%</span>`)
     .join("");
 
-  const suggestionsHtml = "";
+  const suggestionsHtml = (Array.isArray(result.suggestedExercises) ? result.suggestedExercises : []).slice(0, 6).map(exercise => `<div class="exercise-meta" style="margin-top:8px"><strong>${escapeWorkoutText(exercise.name)}</strong> · ${escapeWorkoutText(exercise.sets)} sets × ${escapeWorkoutText(exercise.repRangeLow)}–${escapeWorkoutText(exercise.repRangeHigh)} reps${exercise.recovery?.recoveryNote ? `<p class="card-sub">${escapeWorkoutText(exercise.recovery.recoveryNote)}</p>` : ""}</div>`).join("");
 
   area.innerHTML = `
     <div class="card">
@@ -74,7 +74,7 @@ function renderScanResult(area, result, onResult) {
     </div>
     ${
       suggestionsHtml.length
-        ? `<div class="card"><div class="card-label">Suggested exercises with this equipment</div>${suggestionsHtml}</div>`
+        ? `<div class="card"><div class="card-label">Suggested exercises for your current plan and detected equipment</div>${suggestionsHtml}</div>`
         : ""
     }
   `;
@@ -202,7 +202,8 @@ function navigate(path, replace = false) {
   void routeCurrent();
 }
 function clearProtectedContent() {
-  ["today-content", "workout-content", "diet-content", "gym-content", "gym-scan-content", "friends-content"].forEach((id) => { const el = $(id); if (el) el.replaceChildren(); });
+  resetWorkoutView();
+  ["today-content", "workout-content", "workout-recovery-area", "workout-attendance-area", "workout-scan-area", "diet-content", "gym-content", "gym-scan-content", "friends-content"].forEach((id) => { const el = $(id); if (el) el.replaceChildren(); });
   $("main-app").hidden = true; $("main-app").style.display = "none";
   $("bottom-nav").hidden = true; $("bottom-nav").style.display = "none";
 }
@@ -1392,57 +1393,130 @@ function renderWorkoutMissingNotice() {
   `;
 }
 
+let workoutViewRequest = 0;
+let workoutViewCache = null;
+
+function workoutViewIsCurrent(request, authGeneration) {
+  return request === workoutViewRequest && authGeneration === AuthState.generation &&
+    AuthState.status === "AUTHENTICATED" && $("screen-workout")?.classList.contains("active");
+}
+
+function resetWorkoutView() {
+  workoutViewRequest++;
+  workoutViewCache = null;
+  workoutGymCheckedIn = false;
+  profileSnapshot = null;
+  if ($("workout-focus-label")) $("workout-focus-label").textContent = "Your workout";
+}
+
+function renderWorkoutSyncPreview(el, plan, workout) {
+  const title = workout?.focus || plan?.activePlan?.structureLabel || "Your workout";
+  $("workout-focus-label").textContent = title;
+  const completed = plan?.completedUnits?.length;
+  const total = plan?.units?.length;
+  const progress = Number.isInteger(completed) && total ? `${completed}/${total} cycle sessions completed` : "";
+  el.innerHTML = `<section class="card" aria-live="polite"><div class="card-label">${escapeWorkoutText(title)}</div>${progress ? `<p class="card-sub">${escapeWorkoutText(progress)}</p>` : ""}<p class="card-sub">Syncing your latest workout…</p></section>`;
+}
+
+function summarizeRecovery(rows, muscles) {
+  const aliases = { legs: ["quads", "hamstrings", "glutes", "calves"], quadriceps: ["quads"], shoulder: ["shoulders"] };
+  const keys = [...new Set(muscles.flatMap(m => {
+    const key = String(m).trim().toLowerCase();
+    return Object.hasOwn(aliases, key) ? aliases[key] : [key];
+  }))];
+  const known = keys.map(key => rows.find(row => row.muscle === key))
+    .filter(row => typeof row?.readiness === "number" && Number.isFinite(row.readiness) && row.readiness >= 0 && row.readiness <= 1);
+  if (!known.length) return { readiness: null, complete: false };
+  return { readiness: Math.min(...known.map(row => row.readiness)), complete: known.length === keys.length };
+}
+
+function renderWorkoutRecovery(data, plan, failed = false) {
+  const el = $("workout-recovery-area");
+  if (!el) return;
+  const rows = Array.isArray(data?.readiness) ? data.readiness : [];
+  if (!data) {
+    el.innerHTML = `<section class="card"><div class="card-label">Muscle recovery</div><p class="card-sub">${failed ? "Recovery estimates are temporarily unavailable. Your workout is still available." : "Loading your recent training estimates…"}</p></section>`;
+    return;
+  }
+  const groups = [["Chest",["chest"]],["Back",["back"]],["Shoulders",["shoulders"]],["Biceps",["biceps"]],["Triceps",["triceps"]],["Legs",["legs"]],["Core",["core"]]];
+  const options = individualWorkoutOptions(plan);
+  const ranked = options.map(unit => ({ unit, ...summarizeRecovery(rows, unit.muscles || []) }))
+    .filter(item => item.complete && item.readiness !== null && item.readiness >= 0.75)
+    .sort((a,b) => b.readiness - a.readiness);
+  const suggestion = ranked[0];
+  el.innerHTML = `<section class="card"><div class="card-label">Muscle recovery</div><p class="card-sub">Estimated from your completed sets over the last seven days, not a medical measurement.</p>${groups.map(([name, muscles]) => {
+    const result = summarizeRecovery(rows, muscles);
+    const percent = result.readiness === null ? null : Math.round(result.readiness * 100);
+    const label = percent === null ? "Not enough logged data" : `${percent}% · ${result.readiness >= 0.75 ? "Lower recent load" : result.readiness >= 0.4 ? "Recovering" : "High recent load"}${result.complete ? "" : " · partial data"}`;
+    return `<div style="margin-top:8px"><strong>${name}</strong><div class="card-sub">${label}</div>${percent === null ? "" : `<div class="workout-progress-track" role="progressbar" aria-label="${name} estimated readiness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div>`}</div>`;
+  }).join("")}${suggestion ? `<p class="card-sub" style="margin-top:12px"><strong>Suggested next muscle: ${escapeWorkoutText(suggestion.unit.label)}</strong> · highest known readiness among eligible muscles. Your cycle rules and equipment checks still apply.</p>` : options.length ? `<p class="card-sub" style="margin-top:12px">No confidently lower-load remaining muscle can be suggested from the available data. Choose a remaining muscle or rest if needed.</p>` : ""}<p class="card-sub" style="margin-top:8px">Listen to your body; rest if sore or in pain.</p></section>`;
+}
+
 async function loadWorkout() {
-  renderWorkoutScanButton();
+  if (AuthState.status !== "AUTHENTICATED" || !$("screen-workout")?.classList.contains("active")) return;
+  const request = ++workoutViewRequest;
+  const authGeneration = AuthState.generation;
+  const current = () => workoutViewIsCurrent(request, authGeneration);
   const el = $("workout-content");
-  el.innerHTML = `<div class="empty-state">Loading…</div>`;
+  const reminder = $("workout-attendance-area");
+  const cached = workoutViewCache?.authGeneration === authGeneration ? workoutViewCache : null;
+  renderWorkoutScanButton();
+  renderWorkoutSyncPreview(el, cached?.plan, cached?.workout);
+  reminder?.replaceChildren();
+  renderWorkoutRecovery(null, null);
+  let plan = null, recovery = null, recoveryFailed = false, criticalFailed = false;
+  const recoveryRequest = Api.get("/muscles/adaptive-status").then(data => {
+    if (!current()) return;
+    recovery = data;
+    renderWorkoutRecovery(recovery, plan);
+  }).catch(() => {
+    if (!current()) return;
+    recoveryFailed = true;
+    renderWorkoutRecovery(null, plan, true);
+  });
+  const historyRequest = Api.get("/workouts/history").catch(() => null);
   try {
-    const [plan, historyResponse, gymStatus, loadedProfile] = await Promise.all([
-      Api.get("/workouts/plan"),
-      Api.get("/workouts/history"),
-      Api.get("/gym/today"),
-      Api.get("/user/profile").catch(() => null),
+    const planRequest = Api.get("/workouts/plan").then(data => {
+      if (current() && !criticalFailed) {
+        plan = data;
+        renderWorkoutSyncPreview(el, plan, cached?.workout);
+        if (recovery) renderWorkoutRecovery(recovery, plan);
+      }
+      return data;
+    });
+    const workoutRequest = Api.get("/workouts/today").catch(error => {
+      if (error?.status === 404) return null;
+      throw error;
+    });
+    const [freshPlan, workout, gymStatus, loadedProfile] = await Promise.all([
+      planRequest, workoutRequest, Api.get("/gym/today"), Api.get("/user/profile").catch(() => null),
     ]);
+    if (!current()) return;
+    plan = freshPlan;
     if (loadedProfile) profileSnapshot = { ...loadedProfile };
     workoutGymCheckedIn = gymStatus?.checkedIn === true;
-    const workoutHistory = Array.isArray(historyResponse)
-      ? historyResponse
-      : historyResponse?.history || [];
-    let workout;
-    try {
-      workout = await Api.get("/workouts/today");
-    } catch (error) {
-      if (error?.status !== 404) throw error;
-      workout = null;
-    }
-
-    // The 22-hour attendance reminder is informational only. It must never
-    // block workout generation or hide an unfinished/pending workout.
-    const showAttendanceReminder = shouldShowWorkoutMissing(plan, workoutHistory, gymStatus);
-
-    // Only a genuinely completed workout within the rolling cooldown is locked.
-    // Logging in, opening the Workout tab, or leaving today's workout ungenerated
-    // must not count as completing a workout.
+    workoutViewCache = { authGeneration, plan, workout };
+    renderWorkoutRecovery(recovery, plan, recoveryFailed);
     if (plan?.dailyWorkoutLocked === true) {
       await renderGenerateWorkoutPrompt({ ...plan, dailyWorkoutLocked: true });
     } else if (workout) {
-      if (workout.needsRegeneration && workout.canRegenerate) {
-        renderLegacyWorkoutRefresh(workout, plan);
-      } else {
-        renderWorkout(workout, plan);
-      }
+      if (workout.needsRegeneration && workout.canRegenerate) renderLegacyWorkoutRefresh(workout, plan);
+      else renderWorkout(workout, plan);
     } else {
       await renderGenerateWorkoutPrompt(plan);
     }
-
-    // Append the attendance reminder after the main workout UI has rendered,
-    // rather than replacing the UI with a blocking check-in screen.
-    if (showAttendanceReminder) {
-      el.insertAdjacentHTML("beforeend", renderWorkoutMissingNotice());
-    }
-  } catch (e) {
-    el.innerHTML = `<div class="empty-state">${e.message}</div>`;
+    void historyRequest.then(historyResponse => {
+      if (!current() || !historyResponse || !reminder) return;
+      const history = Array.isArray(historyResponse) ? historyResponse : historyResponse.history || [];
+      reminder.innerHTML = shouldShowWorkoutMissing(plan, history, gymStatus) ? renderWorkoutMissingNotice() : "";
+    });
+  } catch (error) {
+    criticalFailed = true;
+    if (!current()) return;
+    el.innerHTML = `<section class="card"><p class="card-sub">${escapeWorkoutText(error.message || "Could not sync your workout.")}</p><button class="btn btn-outline" type="button" id="retry-workout-sync">Try again</button></section>`;
+    $("retry-workout-sync")?.addEventListener("click", () => void loadWorkout());
   }
+  void recoveryRequest;
 }
 
 function renderGeneratedWorkout(generated, plan) {
