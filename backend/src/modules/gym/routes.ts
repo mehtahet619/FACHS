@@ -5,22 +5,12 @@ import { db, nowIso } from "../../db/client";
 import { requireAuth, AuthedRequest } from "../../common/auth";
 import { registerGymIntelligenceRoutes } from "./intelligence";
 import { registerGymMlRoutes } from "./crowdMl";
+import { gymAttendanceDate } from "./attendance";
 
 export const gymRouter = Router();
 // Machine-to-machine model pipeline endpoints use their own key, so register them before user auth.
 registerGymMlRoutes(gymRouter);
 gymRouter.use(requireAuth);
-
-function todayDateStr(): string {
-  // Keep attendance dates aligned with workout-session checks in Asia/Kolkata,
-  // regardless of the server's UTC/local timezone.
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
-}
 
 gymRouter.get("/today", async (req: AuthedRequest, res) => {
   const userId = req.userId!;
@@ -30,7 +20,7 @@ gymRouter.get("/today", async (req: AuthedRequest, res) => {
   };
 
   log("attendance-query:start");
-  const row = await db.get<any>(`SELECT * FROM GymAttendance WHERE userId = ? AND date = ?`, userId, todayDateStr());
+  const row = await db.get<any>(`SELECT * FROM GymAttendance WHERE userId = ? AND date = ?`, userId, gymAttendanceDate());
   log("attendance-query:end");
   log("response ready");
   return res.json({ checkedIn: !!row, attendance: row ?? null });
@@ -45,7 +35,7 @@ gymRouter.post("/checkin", async (req: AuthedRequest, res) => {
   if (!parsed.success) return res.status(400).json({ error: "method must be 'qr' or 'manual'" });
 
   const userId = req.userId!;
-  const date = todayDateStr();
+  const date = gymAttendanceDate();
 
   const existing = await db.get(`SELECT * FROM GymAttendance WHERE userId = ? AND date = ?`, userId, date);
   if (existing) {
