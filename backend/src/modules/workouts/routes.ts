@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import { db, nowIso } from "../../db/client";
 import { requireAuth, AuthedRequest } from "../../common/auth";
+import { gymAttendanceDate } from "../gym/attendance";
 import { ensureExerciseRows, generateWorkout, musclesForFocus } from "./workoutGenerator";
 import { loadRecovery, recoveryAdvice } from "./adaptiveRecovery";
 import { exerciseFamilyKey, getAiExerciseFallback, validateUncataloguedExercise, type RecommendedExercise } from "./exerciseAiFallback";
@@ -48,11 +49,15 @@ export const workoutRouter = Router();
 workoutRouter.use(requireAuth);
 const AI_WORKOUT_GENERATOR_VERSION = "openrouter-v1";
 const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Kolkata";
-async function hasGymCheckinToday(userId: string): Promise<boolean> {
+const workoutCheckinRequired = {
+  code: "GYM_CHECKIN_REQUIRED",
+  error: "Mark today's attendance in the Gym tab before building a workout.",
+};
+async function hasGymCheckinToday(userId: string, date = gymAttendanceDate()): Promise<boolean> {
   const attendance = await db.get<{ id: string }>(
     `SELECT id FROM GymAttendance WHERE userId = ? AND date = ? LIMIT 1`,
     userId,
-    localDateKey(),
+    date,
   );
   return Boolean(attendance);
 }
@@ -312,6 +317,9 @@ const generateSchema = z.object({
 });
 workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
   const userId = req.userId!;
+  // This covers every equipment mode, existing sessions and replacements.
+  const checkinDay = gymAttendanceDate();
+  if (!(await hasGymCheckinToday(userId, checkinDay))) return res.status(403).json(workoutCheckinRequired);
   const profile = await db.get<any>(`SELECT * FROM UserProfile WHERE userId = ?`, userId);
   if (!profile) return res.status(400).json({ error: "Complete onboarding (PUT /user/profile) first" });
 
@@ -595,6 +603,8 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
 
   const workoutId = uuidv4();
   const ts = nowIso();
+  // A slow generation request can finish after the attendance day changes.
+  if (gymAttendanceDate() !== checkinDay) return res.status(403).json(workoutCheckinRequired);
   const workoutExerciseIds: string[] = [];
   const persistGenerated = async (connection: typeof db) => {
   await connection.run(
@@ -673,6 +683,7 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
 
 workoutRouter.get("/exercises-for-next", async (req: AuthedRequest, res) => {
   const userId = req.userId!;
+  if (!(await hasGymCheckinToday(userId))) return res.status(403).json(workoutCheckinRequired);
   const next = await getNextRequiredWorkout(db, userId);
   if (!next) {
     return res.status(409).json({ error: "No next workout scheduled." });
