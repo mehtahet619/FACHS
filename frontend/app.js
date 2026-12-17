@@ -1360,54 +1360,44 @@ function renderTodayError(el, message) {
 }
 
 /* ================= WORKOUT ================= */
-const WORKOUT_MISSING_AFTER_MS = 22 * 60 * 60 * 1000;
 let workoutGymCheckedIn = false;
+let workoutLoadGeneration = 0;
 
-function shouldShowWorkoutMissing(plan, workoutHistory, gymStatus, now = Date.now()) {
-  // A recorded gym check-in is the only signal that suppresses the missing state.
-  // Do not use dailyWorkoutLocked here: it is based on the calendar day and can
-  // remain true even after the 22-hour attendance deadline has elapsed.
-  if (gymStatus?.checkedIn === true) return false;
-
-  // Do not show a warning to a new user who has never completed a workout.
-  const completedWorkouts = Array.isArray(workoutHistory)
-    ? workoutHistory.filter((item) => item?.status === "completed" && item?.completedAt)
-    : [];
-  const latestCompletion = completedWorkouts
-    .map((item) => new Date(item.completedAt).getTime())
-    .filter((timestamp) => Number.isFinite(timestamp) && timestamp <= now)
-    .sort((a, b) => b - a)[0];
-
-  if (!latestCompletion) return false;
-  return now - latestCompletion >= WORKOUT_MISSING_AFTER_MS;
+function currentWorkoutView(generation) {
+  return generation === workoutLoadGeneration && AuthState.status === "AUTHENTICATED"
+    && $("screen-workout").classList.contains("active");
 }
 
-function renderWorkoutMissingNotice() {
-  return `
-    <section class="card workout-missing-card" role="status" aria-live="polite">
-      <div class="card-label">Gym attendance reminder</div>
-      <h2>Attendance not marked</h2>
-      <p class="card-sub">It's been about 22 hours since your last completed workout, and today's gym attendance is not marked yet. You can still generate and complete your planned workout. Scan your gym QR code or mark attendance to record your visit.</p>
-    </section>
-  `;
+function openGymAttendance() {
+  workoutGymCheckedIn = false;
+  startWorkoutCountdown(null);
+  $("workout-content").replaceChildren();
+  $("workout-scan-area").replaceChildren();
+  navigate("/gym", true);
 }
 
 async function loadWorkout() {
-  renderWorkoutScanButton();
+  const generation = ++workoutLoadGeneration;
+  workoutGymCheckedIn = false;
   const el = $("workout-content");
-  el.innerHTML = `<div class="empty-state">Loading…</div>`;
+  $("workout-focus-label").textContent = "";
+  $("workout-scan-area").replaceChildren();
+  el.innerHTML = `<div class="empty-state" role="status">Checking today's attendance…</div>`;
   try {
-    const [plan, historyResponse, gymStatus, loadedProfile] = await Promise.all([
+    // The tab and direct workout URLs share this check. Saved equipment
+    // and a pending workout are never evidence of today's attendance.
+    const gymStatus = await Api.get("/gym/today");
+    if (!currentWorkoutView(generation)) return;
+    if (gymStatus?.checkedIn !== true) return openGymAttendance();
+    workoutGymCheckedIn = true;
+    el.innerHTML = `<div class="empty-state" role="status">Loading workout…</div>`;
+    const [plan, loadedProfile] = await Promise.all([
       Api.get("/workouts/plan"),
-      Api.get("/workouts/history"),
-      Api.get("/gym/today"),
       Api.get("/user/profile").catch(() => null),
     ]);
+    if (!currentWorkoutView(generation)) return;
     if (loadedProfile) profileSnapshot = { ...loadedProfile };
-    workoutGymCheckedIn = gymStatus?.checkedIn === true;
-    const workoutHistory = Array.isArray(historyResponse)
-      ? historyResponse
-      : historyResponse?.history || [];
+    // Loading the plan first reconciles unfinished workouts from previous days.
     let workout;
     try {
       workout = await Api.get("/workouts/today");
@@ -1415,16 +1405,10 @@ async function loadWorkout() {
       if (error?.status !== 404) throw error;
       workout = null;
     }
-
-    // The 22-hour attendance reminder is informational only. It must never
-    // block workout generation or hide an unfinished/pending workout.
-    const showAttendanceReminder = shouldShowWorkoutMissing(plan, workoutHistory, gymStatus);
-
-    // Only a genuinely completed workout within the rolling cooldown is locked.
-    // Logging in, opening the Workout tab, or leaving today's workout ungenerated
-    // must not count as completing a workout.
+    if (!currentWorkoutView(generation)) return;
+    renderWorkoutScanButton();
     if (plan?.dailyWorkoutLocked === true) {
-      await renderGenerateWorkoutPrompt({ ...plan, dailyWorkoutLocked: true });
+      await renderGenerateWorkoutPrompt(plan);
     } else if (workout) {
       if (workout.needsRegeneration && workout.canRegenerate) {
         renderLegacyWorkoutRefresh(workout, plan);
@@ -1434,14 +1418,28 @@ async function loadWorkout() {
     } else {
       await renderGenerateWorkoutPrompt(plan);
     }
+  } catch (error) {
+    if (!currentWorkoutView(generation)) return;
+    const message = workoutGymCheckedIn ? error.message : "Couldn't verify today's gym attendance. Check your connection and try again.";
+    el.innerHTML = `<div class="empty-state" role="alert">${escapeWorkoutText(message)}</div>
+      <button type="button" class="btn btn-outline" id="retry-workout-load">Try again</button>`;
+    $("retry-workout-load").addEventListener("click", loadWorkout);
+  }
+}
 
-    // Append the attendance reminder after the main workout UI has rendered,
-    // rather than replacing the UI with a blocking check-in screen.
-    if (showAttendanceReminder) {
-      el.insertAdjacentHTML("beforeend", renderWorkoutMissingNotice());
-    }
-  } catch (e) {
-    el.innerHTML = `<div class="empty-state">${e.message}</div>`;
+// New builds, legacy refreshes and duration changes share the same response
+// handling, including a check-in that expired while the screen was open.
+async function buildTodaysWorkout(request, plan) {
+  const generation = workoutLoadGeneration;
+  if (!currentWorkoutView(generation)) return;
+  if (!workoutGymCheckedIn) return openGymAttendance();
+  try {
+    const generated = await Api.post("/workouts/generate", request, { timeoutMs: 30000 });
+    if (currentWorkoutView(generation)) renderGeneratedWorkout(generated, plan);
+  } catch (error) {
+    if (!currentWorkoutView(generation)) return;
+    if (error?.body?.code === "GYM_CHECKIN_REQUIRED") return openGymAttendance();
+    throw error;
   }
 }
 
@@ -1505,8 +1503,7 @@ function renderLegacyWorkoutRefresh(workout, plan) {
         if (equipmentMode === "SCANNED") request.detectedEquipmentNames = workout.availableEquipmentNames;
         if (equipmentMode === "USER_EQUIPMENT") request.availableEquipmentNames = workout.availableEquipmentNames;
       }
-      const generated = await Api.post("/workouts/generate", request, { timeoutMs: 30000 });
-      renderGeneratedWorkout(generated, plan);
+      await buildTodaysWorkout(request, plan);
     } catch (error) {
       const feedback = $("refresh-plan-workout-feedback");
       feedback.className = "banner banner-error";
@@ -1804,6 +1801,7 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   buildButton.type = "button";
   buildButton.className = "btn btn-primary";
   buildButton.textContent = "Build today's workout";
+  buildButton.disabled = true;
   card.append(heading, description, durationField, feedback, buildButton);
   const muscleButtons = [...parent.querySelectorAll("#workout-muscle-choices button[data-unit-key]")];
   parent.appendChild(card);
@@ -1817,19 +1815,14 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
     buildButton.disabled = true;
     return;
   }
+  buildButton.disabled = false;
   if (!gymProfile?.gymTourCompleted || gymProfile.lastConfirmedDate !== getLocalDateKey()) {
     feedback.className = "banner banner-info";
-    if (!workoutGymCheckedIn) {
-      feedback.textContent = "Mark today's gym attendance in the Gym tab first. You can confirm your equipment after checking in.";
-      buildButton.textContent = "Go to Gym Attendance";
-      buildButton.addEventListener("click", () => navigate("/gym"));
-    } else {
-      feedback.textContent = gymProfile?.gymTourCompleted
-        ? "Confirm or update today's gym equipment in the Scan tab before generating a workout."
-        : "Set up your gym equipment once in the Scan tab before generating a workout.";
-      buildButton.textContent = "Go to Gym Scan";
-      buildButton.addEventListener("click", () => navigate("/equipment"));
-    }
+    feedback.textContent = gymProfile?.gymTourCompleted
+      ? "Confirm or update today's gym equipment in the Scan tab before generating a workout."
+      : "Set up your gym equipment once in the Scan tab before generating a workout.";
+    buildButton.textContent = "Go to Gym Scan";
+    buildButton.addEventListener("click", () => navigate("/equipment"));
     return;
   }
   const equipmentCount = Array.isArray(gymProfile.equipment) ? gymProfile.equipment.length : 0;
@@ -1857,12 +1850,11 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
     feedback.className = "";
     feedback.textContent = "";
     try {
-      const generated = await Api.post("/workouts/generate", {
+      await buildTodaysWorkout({
         focus: selectedUnit.label,
         durationMinutes: durationInput.valueAsNumber,
         equipmentMode: "USER_EQUIPMENT",
-      }, { timeoutMs: 30000 });
-      renderGeneratedWorkout(generated, { ...plan, nextWorkout: selectedUnit });
+      }, { ...plan, nextWorkout: selectedUnit });
     } catch (error) {
       if (error?.status === 400 && error.message?.includes("Complete onboarding")) {
         AuthState.profileComplete = false;
@@ -2343,7 +2335,7 @@ function renderWorkout(workout, plan) {
   const equipmentLine = (exercise) => exercise.machine || (exercise.requiresEquipment
     ? (exercise.equipmentRequired || []).join(", ") || exercise.equipmentName || "Gym equipment"
     : "Bodyweight");
-  const canChangeDuration = !completedWorkout && loggedSets === 0 && Boolean(plan?.nextWorkout);
+  const canChangeDuration = workoutGymCheckedIn && !completedWorkout && loggedSets === 0 && Boolean(plan?.nextWorkout);
   const cardioGuidance = workoutGoalCardMarkup(profileSnapshot?.primaryGoal, profileSnapshot?.daysPerWeek);
   const workoutTimerPanel = !completedWorkout && workoutGymCheckedIn
     ? `<section class="workout-countdown-panel" aria-live="polite"><span>TIME REMAINING</span><strong id="workout-countdown">--:--</strong></section>
@@ -2519,8 +2511,7 @@ function renderWorkout(workout, plan) {
           if (equipmentMode === "SCANNED") request.detectedEquipmentNames = workout.availableEquipmentNames;
           if (equipmentMode === "USER_EQUIPMENT") request.availableEquipmentNames = workout.availableEquipmentNames;
         }
-        const generated = await Api.post("/workouts/generate", request, { timeoutMs: 30000 });
-        renderGeneratedWorkout(generated, plan);
+        await buildTodaysWorkout(request, plan);
       } catch (error) {
         feedback.className = "banner banner-error";
         feedback.textContent = error.message || "Could not update the workout duration.";
@@ -3277,7 +3268,7 @@ function renderGym(status, history, selectedGym) {
       ${
         checkedIn
           ? `<div class="banner banner-success">Checked in today at ${new Date(status.attendance.checkedInAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} (${status.attendance.method})</div>`
-          : `<div class="card-sub">Not checked in yet today.</div>`
+          : `<div class="card-sub">Check in to build today's workout.</div>`
       }
     </div>
     <div class="btn-row" style="margin-bottom:14px;">
@@ -3295,6 +3286,11 @@ function renderGym(status, history, selectedGym) {
     </div>
   `;
 
+  // Keep check-in controls above the crowd report until attendance is marked.
+  if (!checkedIn) {
+    $("scan-area").after(el.querySelector(".gym-intelligence-card"));
+    $("screen-gym").scrollTop = 0;
+  }
   $("manual-btn").addEventListener("click", async () => {
     try {
       await Api.post("/gym/checkin", { method: "manual" });

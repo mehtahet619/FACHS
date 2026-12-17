@@ -102,7 +102,8 @@ DATABASE_URL="tidb://..." npm run migrate:mysql:prod
 - `GET /exercises/:id/substitutions`
 
 ### Workouts — the core differentiator
-- `POST /workouts/generate` (auth) `{ focus?, dayIndex? }`
+- `POST /workouts/generate` (auth) accepts `{ focus?, dayIndex?, durationMinutes?, equipmentMode?, replaceExisting? }` and requires today's gym attendance for all equipment modes, including rebuilds.
+- `GET /workouts/exercises-for-next` (auth) requires the same attendance check. Both routes return HTTP 403 with `GYM_CHECKIN_REQUIRED` until the member checks in for the current day in Asia/Kolkata.
 - `GET /workouts/today` (auth)
 - `POST /workouts/:id/complete-set` (auth) `{ workoutExerciseId, setNumber, weightKg?, reps? }`
 - `POST /workouts/:id/complete` (auth)

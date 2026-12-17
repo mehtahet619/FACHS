@@ -55,6 +55,7 @@ function mockOpenRouterExerciseGeneration() {
 }
 
 function makeDatabase(plan: Row, sessionMinutes = 60) {
+  const attendance: { userId: string; date: string; id: string }[] = [];
   const state: {
     exercises: Row[];
     exerciseMuscles: Row[];
@@ -145,6 +146,9 @@ function makeDatabase(plan: Row, sessionMinutes = 60) {
       throw new Error(`Unexpected integration-test query: ${sql}`);
     },
     async get<T extends import("pg").QueryResultRow = import("pg").QueryResultRow>(sql: string, ...params: unknown[]): Promise<T | undefined> {
+      if (sql.includes("SELECT id FROM GymAttendance WHERE userId = ? AND date = ?")) {
+        return attendance.find(row => row.userId === params[0] && row.date === params[1]) as T | undefined;
+      }
       if (sql.includes("SELECT completedAt FROM Workout")) {
         const latest = state.workouts
           .filter((row) => row.userId === params[0] && row.status === "completed" && row.completedAt)
@@ -250,16 +254,66 @@ function makeDatabase(plan: Row, sessionMinutes = 60) {
     },
     async exec(): Promise<void> {},
   };
-  return { db, state };
+  return { db, state, attendance };
+}
+
+function todaysCheckin() {
+  const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  return { userId: "integration-user", date, id: "today" };
 }
 
 describe("workout API CSV flow", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.doUnmock("../db/client");
     vi.doUnmock("../common/auth");
     vi.doUnmock("../modules/workouts/plan");
     vi.doUnmock("../modules/workouts/exerciseRecommendation");
     vi.resetModules();
+  });
+
+  it("requires the current member's attendance for the Indian calendar day before generating or previewing exercises", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-16T18:30:01Z"));
+    const { db, state, attendance } = makeDatabase({ activeWorkoutId: null });
+    attendance.push(
+      { id: "yesterday", userId: "integration-user", date: "2026-12-16" },
+      { id: "other", userId: "other-user", date: "2026-12-17" },
+    );
+    vi.doMock("../db/client", () => ({ db }));
+    vi.doMock("../common/auth", () => ({ requireAuth: (req: any, _res: any, next: () => void) => { req.userId = "integration-user"; next(); } }));
+    const getPlanState = vi.fn(async () => null);
+    vi.doMock("../modules/workouts/plan", () => ({ getPlanState, getNextRequiredWorkout: getPlanState }));
+    const { workoutRouter } = await import("../modules/workouts/routes.js");
+    const app = express();
+    app.use(express.json());
+    app.use("/workouts", workoutRouter);
+    const server = app.listen(0);
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test port");
+    const baseUrl = `http://127.0.0.1:${address.port}/workouts`;
+    try {
+      for (const options of [
+        {}, { equipmentMode: "USER_EQUIPMENT" }, { equipmentMode: "FULL_GYM" },
+        { equipmentMode: "SCANNED", detectedEquipmentNames: ["Dumbbells"] }, { replaceExisting: true },
+      ]) {
+        const response = await fetch(`${baseUrl}/generate`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options),
+        });
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ code: "GYM_CHECKIN_REQUIRED" });
+      }
+      const preview = await fetch(`${baseUrl}/exercises-for-next`);
+      expect(preview.status).toBe(403);
+      expect(await preview.json()).toMatchObject({ code: "GYM_CHECKIN_REQUIRED" });
+      expect(getPlanState).not.toHaveBeenCalled();
+      expect(state.workouts).toEqual([]);
+      expect(state.workoutExercises).toEqual([]);
+      expect(state.plan.activeWorkoutId).toBeNull();
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 
   it("persists OpenRouter-generated names and swaps only the requested slot without changing its programming", async () => {
@@ -283,7 +337,7 @@ describe("workout API CSV flow", () => {
       currentIndex: 0, cycleId: "current-cycle", cycleStatus: "IN_PROGRESS", activeWorkoutId: null,
       units: [{ key: "back", label: "Back", muscles: ["back"] }],
     };
-    const { db, state } = makeDatabase(planState);
+    const { db, state, attendance } = makeDatabase(planState);
     const selectedEquipment = ["Lat Pulldown", "Dumbbells", "Cable Machine", "Bench"];
     state.equipment = selectedEquipment.concat("Barbell").map((name) => ({ id: `equipment-${name}`, name }));
     state.exercises.push({
@@ -393,6 +447,16 @@ describe("workout API CSV flow", () => {
         selectedEquipment.map((name) => `equipment-${name}`).sort(),
       );
 
+      const unchecked = await fetch(`${baseUrl}/workouts/generate`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ durationMinutes: 90, equipmentMode: "USER_EQUIPMENT", availableEquipmentNames: selectedEquipment }),
+      });
+      expect(unchecked.status).toBe(403);
+      expect(await unchecked.json()).toMatchObject({ code: "GYM_CHECKIN_REQUIRED" });
+      expect(state.workouts).toEqual([oldCycleWorkout]);
+      expect(state.plan.activeWorkoutId).toBeNull();
+
+      attendance.push(todaysCheckin());
       const generateResponse = await fetch(`${baseUrl}/workouts/generate`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ durationMinutes: 90, equipmentMode: "USER_EQUIPMENT", availableEquipmentNames: selectedEquipment }),
@@ -730,7 +794,8 @@ describe("workout API CSV flow", () => {
       currentIndex: 0, cycleId: "current-cycle", cycleStatus: "IN_PROGRESS", activeWorkoutId: legacyId,
       units: [{ key: "back", label: "Back", muscles: ["back"] }],
     };
-    const { db, state } = makeDatabase(planState, 59);
+    const { db, state, attendance } = makeDatabase(planState, 59);
+    attendance.push(todaysCheckin());
     const selectedEquipment = ["Barbell", "Lat Pulldown", "Dumbbells"];
     state.equipment = selectedEquipment.map((name) => ({ id: `equipment-${name}`, name }));
     state.workouts.push({
