@@ -1819,11 +1819,17 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   }
   if (!gymProfile?.gymTourCompleted || gymProfile.lastConfirmedDate !== getLocalDateKey()) {
     feedback.className = "banner banner-info";
-    feedback.textContent = gymProfile?.gymTourCompleted
-      ? "Confirm or update today's gym equipment in the Scan tab before generating a workout."
-      : "Set up your gym equipment once in the Scan tab before generating a workout.";
-    buildButton.textContent = "Go to Gym Scan";
-    buildButton.addEventListener("click", () => navigate("/equipment"));
+    if (!workoutGymCheckedIn) {
+      feedback.textContent = "Mark today's gym attendance in the Gym tab first. You can confirm your equipment after checking in.";
+      buildButton.textContent = "Go to Gym Attendance";
+      buildButton.addEventListener("click", () => navigate("/gym"));
+    } else {
+      feedback.textContent = gymProfile?.gymTourCompleted
+        ? "Confirm or update today's gym equipment in the Scan tab before generating a workout."
+        : "Set up your gym equipment once in the Scan tab before generating a workout.";
+      buildButton.textContent = "Go to Gym Scan";
+      buildButton.addEventListener("click", () => navigate("/equipment"));
+    }
     return;
   }
   const equipmentCount = Array.isArray(gymProfile.equipment) ? gymProfile.equipment.length : 0;
