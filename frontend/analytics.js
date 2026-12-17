@@ -12,7 +12,8 @@
   }
 
   function isPublicPage() {
-    return ["/", "/terms", "/terms.html", "/privacy", "/privacy.html"].includes(window.location.pathname);
+    const path = window.location.pathname.replace(/\.html$/, "").replace(/\/$/, "") || "/";
+    return ["/", "/workout-planner", "/about-fachs", "/terms", "/privacy"].includes(path);
   }
 
   function loadGa4() {

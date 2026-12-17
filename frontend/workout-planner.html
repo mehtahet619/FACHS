@@ -7,7 +7,7 @@
 <meta name="description" content="Build a free AI workout plan around your gym equipment, training goal and time. See how FACHS handles missing equipment and suggests exercise swaps." />
 <meta name="robots" content="index, follow, max-image-preview:large" />
 <link rel="canonical" href="https://fachs.fit/workout-planner" />
-<link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-96.png" />
+<link rel="icon" type="image/png" sizes="96x96" href="/icons/icon-96.png" />
 <meta property="og:type" content="article" />
 <meta property="og:site_name" content="FACHS" />
 <meta property="og:title" content="Free AI Workout Planner for Your Gym Equipment | FACHS" />
@@ -19,7 +19,7 @@
 <meta name="twitter:description" content="Plan gym sessions around your available equipment, training goals and time." />
 <meta name="twitter:image" content="https://fachs.fit/assets/gym-intro.webp" />
 <title>Free AI Workout Planner for Your Gym Equipment | FACHS</title>
-<link rel="stylesheet" href="/legal.css?v=seo-content-20261129" />
+<link rel="stylesheet" href="/legal.css?v=readability-20261217" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -31,6 +31,7 @@
       "description": "A practical guide to planning gym workouts around available equipment, training goals and time.",
       "isPartOf": {
         "@type": "WebSite",
+        "@id": "https://fachs.fit/#website",
         "name": "FACHS",
         "url": "https://fachs.fit/"
       }
@@ -38,13 +39,25 @@
     {
       "@type": "BreadcrumbList",
       "itemListElement": [
-        { "@type": "ListItem", "position": 1, "name": "FACHS", "item": "https://fachs.fit/" },
-        { "@type": "ListItem", "position": 2, "name": "Workout Planner Guide", "item": "https://fachs.fit/workout-planner" }
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "FACHS",
+          "item": "https://fachs.fit/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Workout Planner Guide",
+          "item": "https://fachs.fit/workout-planner"
+        }
       ]
     }
   ]
 }
 </script>
+<script defer src="/config.js"></script>
+<script defer src="/analytics.js?v=public-pages-20261217"></script>
 </head>
 <body>
 <header class="legal-header">
@@ -73,7 +86,7 @@
   <p>Your equipment list is only one part of a useful plan. Set a clear training goal—such as building muscle, improving strength, supporting general fitness or increasing endurance—and choose a weekly split and session length that you can maintain.</p>
   <p>For example, a muscle-building session may combine a compound movement with accessory exercises. A shorter session may use fewer movements while still covering the intended muscle groups. Choose loads and exercise variations that match your current ability, and prioritise controlled technique over lifting heavier weight.</p>
 
-  <h2>3. Use alternatives when equipment is missing</h2>
+  <h2 id="exercise-swaps">3. Use alternatives when equipment is missing</h2>
   <p>A workout should not fall apart because one machine is occupied or absent. Look for an alternative that keeps a similar movement pattern and training target, then adjust the load and range of motion to suit the new exercise.</p>
   <ul>
     <li><strong>No cable row?</strong> A dumbbell row can provide another horizontal pulling option.</li>
@@ -85,6 +98,11 @@
   <h2>4. Make the plan fit your available time</h2>
   <p>Decide how much time you can consistently spend training. A 30-minute workout and a 60-minute workout should not be treated as interchangeable. Account for warm-up, equipment changes, rest periods and the number of exercises you can complete with good form.</p>
   <p>Consistency matters more than building an elaborate plan that is difficult to follow. Review your workout history and make gradual changes as your strength, schedule and equipment access evolve.</p>
+
+  <h2 id="recovery">5. Review recent training before you start</h2>
+  <p>FACHS uses the work you log to estimate how much a muscle has trained recently. A recovery note can help explain why a movement appears in your session. Missing sets or workouts outside FACHS can make that estimate incomplete.</p>
+  <p>Suppose your last pull session included rows and you now have 30 minutes at a different gym. After checking in, confirm the available equipment and review the muscle groups due in your split. If a row is on today’s plan and the cable station is busy, open the exercise alternatives and look for a dumbbell row. Log the sets you actually complete so the next session reflects the change.</p>
+  <p>Recovery estimates cannot measure pain or diagnose an injury. If a movement hurts, stop and seek qualified advice.</p>
 
   <h2>How FACHS helps with equipment-based workout planning</h2>
   <p>FACHS brings your selected equipment, training goal, experience level, workout split and available time into one workout-planning experience. You can update your equipment setup as it changes, explore exercise alternatives, and use your workout history to keep track of training.</p>
@@ -103,7 +121,7 @@
 </main>
 <footer class="legal-footer">
   <span>© <span id="year">2026</span> FACHS</span>
-  <nav aria-label="Footer navigation"><a href="/">Home</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a></nav>
+  <nav aria-label="Footer navigation"><a href="/">Home</a><a href="/about-fachs">About FACHS</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a></nav>
 </footer>
 <script>document.getElementById("year").textContent = new Date().getFullYear();</script>
 </body>

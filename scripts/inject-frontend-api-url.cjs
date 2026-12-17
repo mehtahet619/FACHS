@@ -50,6 +50,8 @@ const siteFiles = [
   "terms.html",
   "privacy.html",
   "404.html",
+  "sponsor.html",
+  "llms.txt",
 ];
 for (const filename of siteFiles) {
   const filePath = path.join(__dirname, "..", "frontend", filename);
@@ -194,7 +196,9 @@ html = html.slice(0, oldStart) + common.map(tag => '<script defer src="' + tag[1
 
 // Advertise genuine public documentation, never a fictitious callable API.
 const llmsPath = path.join(frontendDir, "llms.txt");
-fs.writeFileSync(llmsPath, fs.readFileSync(llmsPath, "utf8").replaceAll("https://adaptive-fit-web.onrender.com", publicSiteOrigin), "utf8");
+if (!fs.readFileSync(llmsPath, "utf8").includes(publicSiteOrigin + "/workout-planner")) {
+  throw new Error("Missing public workout planner in FACHS documentation");
+}
 const wellKnown = path.join(frontendDir, ".well-known");
 fs.mkdirSync(wellKnown, { recursive: true });
 const ardManifest = { entries: [{
@@ -209,6 +213,35 @@ fs.writeFileSync(path.join(wellKnown, "ard.json"), JSON.stringify(ardManifest, n
 html = html.replace("</head>", '<link rel="ard" href="/.well-known/ard.json" />\n</head>');
 fs.writeFileSync(indexPath, html, "utf8");
 console.log("Prepared route-aware FACHS homepage and ARD manifest.");
+
+// Validate the delivered public HTML, after the authenticated shell is removed.
+const titles = new Set();
+const descriptions = new Set();
+for (const [filename, route] of publicPages) {
+  const page = readSeo(filename);
+  const title = page.match(/<title>([^<]+)<\/title>/i)?.[1].trim();
+  const description = page.match(/<meta name="description" content="([^"]+)"/i)?.[1].trim();
+  if (!title || !description || titles.has(title) || descriptions.has(description)) {
+    throw new Error("Missing or duplicate public title or description: " + filename);
+  }
+  titles.add(title);
+  descriptions.add(description);
+  if ((page.match(/<h1\b/gi) || []).length !== 1 ||
+      !page.includes('property="og:url" content="' + publicSiteOrigin + route + '"') ||
+      !page.includes('property="og:image" content="' + publicSiteOrigin + '/') ||
+      !/<script\b[^>]* src="\/?analytics\.js(?:\?[^"]*)?"/.test(page)) {
+    throw new Error("Public heading, share metadata or analytics missing: " + filename);
+  }
+  if (route !== "/" && !html.includes('href="' + route + '"')) {
+    throw new Error("Public URL is missing from homepage navigation: " + route);
+  }
+  const schema = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
+  for (const entry of schema) JSON.parse(entry[1]);
+  if (["/", "/about-fachs", "/workout-planner"].includes(route) && !schema.length) {
+    throw new Error("Missing public structured data: " + filename);
+  }
+}
+console.log("Checked page titles, descriptions, H1s, public links, sharing metadata and JSON-LD.");
 
 
 // Optimize only generated frontend output. The original source images and full
@@ -241,8 +274,8 @@ async function optimizeLandingAssets() {
       console.log("FACHS image " + name + ": " + result.data.length + " bytes");
       return { url: "/assets/" + name, width: result.info.width };
     }
-    const gym = await Promise.all([640, 960, 1280, 1536].map(w => variant(sourceGym, "gym-responsive", w, 76)));
-    const logos = await Promise.all([96, 192].map(w => variant(sourceLogo, "logo-responsive", w, 100, true)));
+    const gym = await Promise.all([480, 640, 960, 1280, 1536].map(w => variant(sourceGym, "gym-responsive", w, 76)));
+    const logos = await Promise.all([48, 96, 192].map(w => variant(sourceLogo, "logo-responsive", w, 100, true)));
     const srcset = list => [...new Map(list.map(x => [x.width, x])).values()].map(x => x.url + " " + x.width + "w").join(", ");
     let page = fs.readFileSync(indexPath, "utf8");
     const split = page.indexOf(shellMarker);
@@ -252,13 +285,21 @@ async function optimizeLandingAssets() {
     const gymSizes = "(max-width: 720px) calc(100vw - 36px), (max-width: 1000px) 45vw, 620px";
     const beforeImages = publicPage;
     publicPage = publicPage.replace(/<img src="assets\/gym-intro\.webp"([^>]*?)\/>/g, (_, attributes) =>
-      '<img src="' + gym[1].url + '" srcset="' + srcset(gym) + '" sizes="' + gymSizes + '"' + attributes + '/>');
+      '<img src="' + gym[2].url + '" srcset="' + srcset(gym) + '" sizes="' + gymSizes + '"' + attributes + '/>');
     publicPage = publicPage.replace(/<img src="assets\/site-logo\.png"([^>]*?)\/>/g, (_, attributes) => {
       const width = Number(attributes.match(/\bwidth="(\d+)"/)?.[1] || 64);
-      return '<img src="' + logos[0].url + '" srcset="' + srcset(logos) + '" sizes="' + width + 'px"' + attributes + '/>';
+      return '<img src="' + logos[1].url + '" srcset="' + srcset(logos) + '" sizes="' + width + 'px"' + attributes + '/>';
     });
     if (publicPage === beforeImages || !publicPage.includes(gym[0].url) || !publicPage.includes(logos[0].url)) throw new Error("Image replacement failed");
     fs.writeFileSync(indexPath, publicPage + privatePage, "utf8");
+    // Reuse the small WebP variants for standalone headers. Keep the PNG
+    // URL in share cards and JSON-LD, where a full-size logo is appropriate.
+    for (const filename of ["about-fachs.html", "workout-planner.html", "terms.html", "privacy.html", "sponsor.html"]) {
+      const page = readSeo(filename);
+      const optimized = page.replace(/<img src="\/assets\/site-logo\.png"/g,
+        '<img src="' + logos[1].url + '" srcset="' + srcset(logos) + '" sizes="40px"');
+      fs.writeFileSync(path.join(frontendDir, filename), optimized, "utf8");
+    }
     console.log("FACHS responsive images ready.");
 
     // Purge only the ordinary public homepage. Preserve interactive state

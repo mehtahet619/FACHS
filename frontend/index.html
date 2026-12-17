@@ -66,10 +66,10 @@
     }).catch(() => {});
   }
 </script>
-<link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-96.png" />
+<link rel="icon" type="image/png" sizes="96x96" href="/icons/icon-96.png" />
 <link rel="manifest" href="/manifest.json" />
 <title>FACHS – AI Workout Planner Based on Gym Equipment</title>
-<link rel="stylesheet" href="styles.css?v=rewards-20261213" />
+<link rel="stylesheet" href="styles.css?v=landing-20261217" />
  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 <link rel="stylesheet" href="food-tracker.css?v=fitos-food-ui-v3" />
 <script type="application/ld+json">
@@ -81,15 +81,29 @@
       "name": "FACHS",
       "url": "https://fachs.fit/",
       "logo": "https://fachs.fit/assets/site-logo.png",
-      "description": "FACHS is an adaptive fitness platform with AI-assisted workout planning built around your gym equipment, training goals and available time."
+      "description": "FACHS is an adaptive fitness platform with AI-assisted workout planning built around your gym equipment, training goals and available time.",
+      "@id": "https://fachs.fit/#organization",
+      "sameAs": [
+        "https://www.crunchbase.com/organization/fachs"
+      ],
+      "foundingDate": "2026-01-23",
+      "founder": {
+        "@id": "https://fachs.fit/about-fachs#founder"
+      }
     },
     {
       "@type": "WebSite",
       "name": "FACHS",
-      "alternateName": ["FACHS Fitness", "FACHS AI Fitness"],
+      "alternateName": [
+        "FACHS Fitness",
+        "FACHS AI Fitness"
+      ],
       "url": "https://fachs.fit/",
-      "publisher": { "@type": "Organization", "name": "FACHS" },
-      "inLanguage": "en"
+      "publisher": {
+        "@id": "https://fachs.fit/#organization"
+      },
+      "inLanguage": "en",
+      "@id": "https://fachs.fit/#website"
     },
     {
       "@type": "SoftwareApplication",
@@ -110,10 +124,18 @@
         "priceCurrency": "INR"
       },
       "publisher": {
-        "@type": "Organization",
-        "name": "FACHS",
-        "url": "https://fachs.fit/"
-      }
+        "@id": "https://fachs.fit/#organization"
+      },
+      "@id": "https://fachs.fit/#app"
+    },
+    {
+      "@type": "Person",
+      "@id": "https://fachs.fit/about-fachs#founder",
+      "name": "Het Mehta",
+      "url": "https://fachs.fit/about-fachs#founder",
+      "sameAs": [
+        "https://www.crunchbase.com/person/het-mehta-62ff"
+      ]
     }
   ]
 }
@@ -223,7 +245,7 @@
           </article>
           <article class="feature-card feature-card-adaptive">
             <div class="feature-art adaptive-art" aria-hidden="true"><span class="adaptive-ring ring-one"></span><span class="adaptive-ring ring-two"></span><span class="adaptive-ring ring-three"></span><span class="adaptive-center">F</span><span class="adaptive-label label-history">HISTORY</span><span class="adaptive-label label-time">TIME</span><span class="adaptive-label label-goal">GOAL</span></div>
-            <div class="feature-copy"><p class="feature-kicker">04 / YOUR RHYTHM</p><h3>An adaptive workout planner</h3><p>Workout plans can use your chosen split, available equipment, target muscles, session duration, and workout history to guide what comes next. Your plan follows its progression rules while offering recovery context from recent training.</p><a href="#how-it-works" class="text-link">Build your own rhythm <span aria-hidden="true"></span></a></div>
+            <div class="feature-copy"><p class="feature-kicker">04 / YOUR RHYTHM</p><h3>An adaptive workout planner</h3><p>Workout plans can use your chosen split, available equipment, target muscles, session duration, and workout history to guide what comes next. Your plan follows its progression rules while offering recovery context from recent training.</p><a href="/workout-planner#recovery" class="text-link">How recovery shapes a session <span aria-hidden="true"></span></a></div>
           </article>
         </div>
       </section>
@@ -270,10 +292,10 @@
       </section>
 
       <section id="guides" class="section guide-section" aria-labelledby="guides-title">
-        <div class="section-heading guide-heading"><p class="eyebrow">A better starting point</p><h2 id="guides-title">Small guides for<br /><span>real gym decisions.</span></h2><p>Practical notes built into the page—no empty blog, no filler.</p></div>
+        <div class="section-heading guide-heading"><p class="eyebrow">A better starting point</p><h2 id="guides-title">Small guides for<br /><span>real gym decisions.</span></h2><p>See how to plan a session, swap an exercise or compare menu options.</p></div>
         <div class="guide-grid">
-          <article class="guide-card"><span>01 / EQUIPMENT</span><h3>Build around what’s available</h3><p>Start with the target you want to train, list the equipment you can actually use, then choose movements that fit both. If a machine is missing, use a substitute for the same movement and target rather than forcing the original exercise.</p><a href="#features" class="text-link">Equipment-aware planning <span aria-hidden="true"></span></a></article>
-          <article class="guide-card"><span>02 / ALTERNATIVES</span><h3>When a station is taken</h3><p>Choose an alternative that keeps the target muscle and movement pattern close to the original. A dumbbell row can cover a similar pull when a cable row is unavailable; adjust the load to what you can control.</p><a href="#features" class="text-link">Same-muscle substitutions <span aria-hidden="true"></span></a></article>
+          <article class="guide-card"><span>01 / EQUIPMENT</span><h3>Build around what’s available</h3><p>Start with the target you want to train, list the equipment you can actually use, then choose movements that fit both. If a machine is missing, use a substitute for the same movement and target rather than forcing the original exercise.</p><a href="/workout-planner" class="text-link">Equipment-aware planning <span aria-hidden="true"></span></a></article>
+          <article class="guide-card"><span>02 / ALTERNATIVES</span><h3>When a station is taken</h3><p>Choose an alternative that keeps the target muscle and movement pattern close to the original. A dumbbell row can cover a similar pull when a cable row is unavailable; adjust the load to what you can control.</p><a href="/workout-planner#exercise-swaps" class="text-link">Same-muscle substitutions <span aria-hidden="true"></span></a></article>
           <article class="guide-card"><span>03 / FOOD</span><h3>Look beyond a “high-protein” label</h3><p>Compare the menu description, ingredients, portion, and price. Restaurant nutrition can vary; treat estimated calories and protein as a guide and ask the restaurant about ingredients or allergens.</p><a href="#food-discovery" class="text-link">Food discovery details <span aria-hidden="true"></span></a></article>
         </div>
       </section>
@@ -334,14 +356,14 @@
     <footer class="site-footer">
       <a class="site-brand footer-brand" href="/" aria-label="FACHS home"><img src="assets/site-logo.png" alt="" width="38" height="38" loading="lazy" /><span>FACHS</span></a>
       <p>Train for your life. Start with what you have.</p>
-      <nav aria-label="Footer navigation"><a href="#features">Features</a><a href="/about-fachs">About FACHS</a><a href="/workout-planner">Workout planner guide</a><a href="#faq">FAQ</a><a href="#pricing-guess-section">Price guess</a><a href="/sponsor.html">Support FACHS</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/login">Log in</a><a href="/register" data-cta-placement="footer">Get started</a></nav>
+      <nav aria-label="Footer navigation"><a href="#features">Features</a><a href="/about-fachs">About FACHS</a><a href="/about-fachs#founder">Founder</a><a href="/workout-planner">Workout planner guide</a><a href="#faq">FAQ</a><a href="#pricing-guess-section">Price guess</a><a href="/sponsor.html">Support FACHS</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/login">Log in</a><a href="/register" data-cta-placement="footer">Get started</a></nav>
       <small> <span id="landing-year">2026</span> FACHS</small>
       <div class="footer-platform-badges" style="grid-column:1/-1;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;margin:0 auto;max-width:100%;">
-        <a href="https://www.trustpilot.com/review/fachs.fit" target="_blank" rel="noopener noreferrer" aria-label="Share your honest FACHS experience on Trustpilot (opens in a new tab)" style="display:inline-flex;align-items:center;justify-content:flex-start;gap:9px;width:168px;min-height:56px;padding:8px 10px;box-sizing:border-box;background:#fff;color:#171717;border:1px solid #d7d7d7;border-radius:13px;text-decoration:none;line-height:1.15;flex:0 0 auto;">
+        <a href="https://www.trustpilot.com/review/fachs.fit" target="_blank" rel="noopener noreferrer" aria-label="Review us on Trustpilot (opens in a new tab)" style="display:inline-flex;align-items:center;justify-content:flex-start;gap:9px;width:168px;min-height:56px;padding:8px 10px;box-sizing:border-box;background:#fff;color:#171717;border:1px solid #d7d7d7;border-radius:13px;text-decoration:none;line-height:1.15;flex:0 0 auto;">
           <svg viewBox="0 0 24 24" width="31" height="31" aria-hidden="true" focusable="false" style="flex:none;"><path fill="#00b67a" d="M12 1.4l2.6 7.9h8.3l-6.7 4.9 2.6 7.9-6.8-4.9-6.7 4.9 2.6-7.9-6.7-4.9h8.3z"/><path fill="#005128" d="M12 17.2l4.2-3 1 3.1z"/></svg>
           <span style="display:flex;flex-direction:column;gap:3px;"><span style="font-size:9px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#515151;">Review us on</span><strong style="font-size:17px;font-weight:700;color:#171717;">Trustpilot</strong></span>
         </a>
-        <a href="https://www.producthunt.com/posts/fachs" target="_blank" rel="noopener noreferrer" aria-label="Find FACHS on Product Hunt" style="display:flex;align-items:center;justify-content:center;gap:9px;width:168px;min-height:56px;flex:0 0 auto;border:1px solid #da552f;border-radius:8px;background:#fff;color:#da552f;text-decoration:none;box-sizing:border-box;">
+        <a href="https://www.producthunt.com/posts/fachs" target="_blank" rel="noopener noreferrer" aria-label="Find us on Product Hunt (opens in a new tab)" style="display:flex;align-items:center;justify-content:center;gap:9px;width:168px;min-height:56px;flex:0 0 auto;border:1px solid #da552f;border-radius:8px;background:#fff;color:#ac391c;text-decoration:none;box-sizing:border-box;">
           <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#da552f"/><path fill="#fff" d="M12 8h6a6 6 0 0 1 0 12h-3v5h-3zm3 3v6h3a3 3 0 0 0 0-6z"/></svg>
           <span style="text-align:left;line-height:1.2;"><span style="display:block;font-size:10px;">FIND US ON</span><strong style="font-size:15px;">Product Hunt</strong></span>
         </a>
@@ -677,7 +699,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="gym-intro.js?v=fitos-20261010-grow-impact-v1"></script>
 <script src="config.js"></script>
-<script src="analytics.js?v=fitos-growth-v1"></script>
+<script src="analytics.js?v=public-pages-20261217"></script>
 <script src="hourly-active-users.js?v=4"></script>
 <script src="api.js"></script>
 <script src="pricing-guesses.js?v=fitos-price-guess-v3"></script>

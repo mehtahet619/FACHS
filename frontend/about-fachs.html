@@ -4,10 +4,10 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="theme-color" content="#101512" />
-<meta name="description" content="Learn about FACHS, an adaptive AI fitness app that builds gym workouts around your available equipment, training goals, workout split and time." />
+<meta name="description" content="Meet Het Mehta, founder of FACHS, and see how this free AI workout planner adapts to your gym equipment, training history and available time." />
 <meta name="robots" content="index, follow, max-image-preview:large" />
 <link rel="canonical" href="https://fachs.fit/about-fachs" />
-<link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-96.png" />
+<link rel="icon" type="image/png" sizes="96x96" href="/icons/icon-96.png" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="FACHS" />
 <meta property="og:title" content="About FACHS | Adaptive AI Fitness App" />
@@ -19,7 +19,7 @@
 <meta name="twitter:description" content="Meet FACHS, an adaptive fitness app built around your real gym setup." />
 <meta name="twitter:image" content="https://fachs.fit/assets/gym-intro.webp" />
 <title>About FACHS | Adaptive AI Fitness App</title>
-<link rel="stylesheet" href="/legal.css?v=seo-brand-page-20261201" />
+<link rel="stylesheet" href="/legal.css?v=readability-20261217" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -29,26 +29,54 @@
       "name": "About FACHS",
       "url": "https://fachs.fit/about-fachs",
       "description": "The story and approach behind FACHS, an adaptive AI fitness and workout-planning app.",
-      "mainEntity": { "@id": "https://fachs.fit/#organization" },
-      "isPartOf": { "@id": "https://fachs.fit/#website" }
+      "mainEntity": {
+        "@id": "https://fachs.fit/#organization"
+      },
+      "isPartOf": {
+        "@id": "https://fachs.fit/#website"
+      }
     },
     {
       "@type": "Organization",
       "@id": "https://fachs.fit/#organization",
       "name": "FACHS",
       "url": "https://fachs.fit/",
-      "logo": "https://fachs.fit/assets/site-logo.png"
+      "logo": "https://fachs.fit/assets/site-logo.png",
+      "sameAs": [
+        "https://www.crunchbase.com/organization/fachs"
+      ],
+      "foundingDate": "2026-01-23",
+      "founder": {
+        "@id": "https://fachs.fit/about-fachs#founder"
+      }
     },
     {
       "@type": "WebSite",
       "@id": "https://fachs.fit/#website",
       "name": "FACHS",
-      "alternateName": ["FACHS Fitness", "FACHS AI Fitness"],
-      "url": "https://fachs.fit/"
+      "alternateName": [
+        "FACHS Fitness",
+        "FACHS AI Fitness"
+      ],
+      "url": "https://fachs.fit/",
+      "publisher": {
+        "@id": "https://fachs.fit/#organization"
+      }
+    },
+    {
+      "@type": "Person",
+      "@id": "https://fachs.fit/about-fachs#founder",
+      "name": "Het Mehta",
+      "url": "https://fachs.fit/about-fachs#founder",
+      "sameAs": [
+        "https://www.crunchbase.com/person/het-mehta-62ff"
+      ]
     }
   ]
 }
 </script>
+<script defer src="/config.js"></script>
+<script defer src="/analytics.js?v=public-pages-20261217"></script>
 </head>
 <body>
 <header class="legal-header">
@@ -57,8 +85,12 @@
 </header>
 <main class="legal-main">
   <p class="legal-eyebrow">MEET FACHS</p>
-  <h1>Fitness should adapt to your life, not the other way around.</h1>
+  <h1>About FACHS</h1>
   <p>FACHS is an adaptive AI fitness app built around a simple idea: a useful workout plan should reflect the gym equipment you can access, the goals you are working toward, and the time you actually have.</p>
+
+  <h2 id="founder">Who founded FACHS?</h2>
+  <p>Het Mehta founded FACHS on <time datetime="2026-01-23">23 January 2026</time> to help people plan a workout with the equipment they can use that day. A gym member who usually trains with a cable machine, for example, can look for a dumbbell alternative when the machine is busy.</p>
+  <p>Het is a software engineer, a Candidate Master on Codeforces, a Knight on LeetCode and a three-time national hackathon winner. See <a href="https://www.crunchbase.com/person/het-mehta-62ff">Het Mehta’s founder profile</a> and the <a href="https://www.crunchbase.com/organization/fachs">FACHS company profile</a> on Crunchbase.</p>
 
   <h2>What is FACHS?</h2>
   <p>FACHS helps you create and manage gym workouts based on your available equipment, training experience, preferred workout split, target muscles and session duration. Instead of treating every gym as identical, FACHS is designed to make your plan fit the setup in front of you.</p>
@@ -66,7 +98,7 @@
   <h2>How the FACHS workout planner works</h2>
   <ol>
     <li><strong>Set your goals:</strong> choose your training direction, experience level and weekly routine.</li>
-    <li><strong>Add your equipment:</strong> tell FACHS which machines, weights and training tools you can use.</li>
+    <li><strong>Check in at your gym.</strong> Mark attendance, then confirm which machines and weights you can use.</li>
     <li><strong>Plan around your time:</strong> build a session that fits the time available to you.</li>
     <li><strong>Adapt as you train:</strong> explore exercise alternatives, log workouts and review your training history.</li>
   </ol>
