@@ -66,7 +66,8 @@
     }).catch(() => {});
   }
 </script>
-<link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-96.png" />
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 <link rel="manifest" href="/manifest.json" />
 <title>FACHS – AI Workout Planner Based on Gym Equipment</title>
 <link rel="stylesheet" href="styles.css?v=rewards-20261213" />
@@ -78,6 +79,7 @@
   "@graph": [
     {
       "@type": "Organization",
+      "@id": "https://fachs.fit/#organization",
       "name": "FACHS",
       "url": "https://fachs.fit/",
       "logo": "https://fachs.fit/assets/site-logo.png",
@@ -85,14 +87,23 @@
     },
     {
       "@type": "WebSite",
+      "@id": "https://fachs.fit/#website",
       "name": "FACHS",
       "alternateName": ["FACHS Fitness", "FACHS AI Fitness"],
       "url": "https://fachs.fit/",
-      "publisher": { "@type": "Organization", "name": "FACHS" },
+      "publisher": { "@id": "https://fachs.fit/#organization" },
       "inLanguage": "en"
     },
     {
+      "@type": "WebPage",
+      "url": "https://fachs.fit/",
+      "isPartOf": { "@id": "https://fachs.fit/#website" },
+      "mainEntity": { "@id": "https://fachs.fit/#app" },
+      "primaryImageOfPage": "https://fachs.fit/assets/gym-intro.webp"
+    },
+    {
       "@type": "SoftwareApplication",
+      "@id": "https://fachs.fit/#app",
       "name": "FACHS",
       "url": "https://fachs.fit/",
       "applicationCategory": "HealthApplication",
@@ -109,11 +120,7 @@
         "price": "0",
         "priceCurrency": "INR"
       },
-      "publisher": {
-        "@type": "Organization",
-        "name": "FACHS",
-        "url": "https://fachs.fit/"
-      }
+      "publisher": { "@id": "https://fachs.fit/#organization" }
     }
   ]
 }
