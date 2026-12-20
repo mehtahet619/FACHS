@@ -1376,7 +1376,7 @@ function openGymAttendance() {
   navigate("/gym", true);
 }
 
-async function loadWorkout() {
+async function loadWorkout({ justFinished = false } = {}) {
   const generation = ++workoutLoadGeneration;
   workoutGymCheckedIn = false;
   const el = $("workout-content");
@@ -1417,6 +1417,10 @@ async function loadWorkout() {
       }
     } else {
       await renderGenerateWorkoutPrompt(plan);
+    }
+    if (currentWorkoutView(generation) && (justFinished || plan?.dailyWorkoutLocked || workout?.status === "completed")) {
+      // The food tracker handles opt-in and location independently of saving the workout.
+      window.dispatchEvent(new CustomEvent("fachs:workout-completed", { detail: { justFinished } }));
     }
   } catch (error) {
     if (!currentWorkoutView(generation)) return;
@@ -2863,6 +2867,8 @@ function renderWorkout(workout, plan) {
   const completeBtn = $("complete-workout-btn");
   if (completeBtn) {
     completeBtn.addEventListener("click", async () => {
+      const generation = workoutLoadGeneration;
+      const account = AuthState.generation;
       completeBtn.disabled = true;
       completeBtn.innerHTML = `<span class="spinner"></span> Saving workout…`;
       try {
@@ -2870,12 +2876,14 @@ function renderWorkout(workout, plan) {
         const sets = [...localSets.entries()].flatMap(([workoutExerciseId, exerciseSets]) =>
           exerciseSets.map((set) => ({ workoutExerciseId, ...set }))
         );
-        await Api.post(`/workouts/${workout.id}/complete`, { sets });
+        const saved = await Api.post(`/workouts/${workout.id}/complete`, { sets });
         try { localStorage.removeItem(`fachs-workout-deadline-${workout.id}`); } catch {}
         workoutCountdownDeadlines.delete(workout.id);
         workoutCountdownPromptsShown.delete(workout.id);
         pendingWorkoutSets.delete(workout.id);
-        await loadWorkout();
+        if (account === AuthState.generation && currentWorkoutView(generation)) {
+          await loadWorkout({ justFinished: saved?.status === "completed" });
+        }
       } catch (error) {
         showWorkoutNotice(error.message, "error");
         completeBtn.disabled = false;

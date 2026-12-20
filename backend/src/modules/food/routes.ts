@@ -7,11 +7,18 @@ import { browseMenus, recipeExample } from "./menuNutrition";
 import { getAiProvider } from "../../ai/provider";
 import { v4 as uuidv4 } from "uuid";
 import { runHealthyFoodSearch } from "./healthyFoodCache";
+import { matchesMenuDiet, postWorkoutMeals, withinRadius } from "./postWorkoutMeals";
 
 export const foodRouter = Router();
 foodRouter.use(requireAuth);
 
 foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
+  const postWorkout = req.body?.postWorkout === true;
+  const radiusKm = postWorkout ? req.body.radiusKm : 10;
+  if (postWorkout && (![1, 3, 5, 10].includes(radiusKm) ||
+    !Number.isFinite(req.body.latitude) || !Number.isFinite(req.body.longitude))) {
+    return res.status(400).json({ error: "Choose a valid location and a radius of 1, 3, 5 or 10 km." });
+  }
   const latitude = Number(req.body?.latitude), longitude = Number(req.body?.longitude);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180)
     return res.status(400).json({ error: "A valid GPS location is required." });
@@ -20,7 +27,7 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
   if (dishQuery.length > 120) return res.status(400).json({ error: "Dish name is too long." });
   // Coalesce/cache identical nearby searches. Rounded coordinates are only a cache key;
   // the actual actor request still receives the exact live GPS coordinates from the device.
-  const searchKey = `${latitude.toFixed(4)}:${longitude.toFixed(4)}:menus-v3`;
+  const searchKey = `${latitude.toFixed(4)}:${longitude.toFixed(4)}:menus-v4`;
   let result: Awaited<ReturnType<ReturnType<typeof getMapsProvider>["findNearbyFood"]>>;
   let cacheHit = false;
   try {
@@ -36,16 +43,16 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
     return res.status(503).json({ success: false, configured: true, stage: "search_in_progress", error: message });
   }
   if (!result.configured) return res.status(503).json({ success: false, configured: false, error: "Nearby food search is not configured on the server. Enable a live places/menu provider and its API credentials.", stage: "provider_configuration" });
-  const places = result.places.filter((p) => {
-    const hasCoordinates = Number.isFinite(p.latitude) && Number.isFinite(p.longitude) &&
-      p.latitude! >= -90 && p.latitude! <= 90 && p.longitude! >= -180 && p.longitude! <= 180;
-    // Keep only genuinely nearby places. Use GPS-derived distance when coordinates
-    // are available; otherwise use the provider's returned distance, never a guess.
-    const distanceKm = hasCoordinates
-      ? haversineKm(latitude, longitude, p.latitude!, p.longitude!)
-      : p.distanceKm;
-    return Number.isFinite(distanceKm) && distanceKm! >= 0 && distanceKm! <= 10;
-  });
+  const places = withinRadius(result.places, latitude, longitude, radiusKm);
+  const profile = req.userId ? await db.get<any>(`SELECT primaryGoal, dietaryPref, allergies, foodLikes, dailyBudget, weightKg FROM UserProfile WHERE userId = ?`, req.userId) : undefined;
+  if (postWorkout) {
+    if (!profile?.dietaryPref) return res.status(409).json({ error: "Set your dietary preference in Profile first." });
+    // No AI scoring or recipe fallback here. Only show dishes from local menus.
+    const recommendations = postWorkoutMeals(places, profile);
+    const hasMenus = result.places.some(place => place.dishes.length > 0);
+    return res.json({ postWorkout: true, radiusKm, dietaryPref: profile.dietaryPref, recommendations,
+      message: hasMenus ? undefined : "No menus are available for this location. Try another area or check again later." });
+  }
   if (places.length && places.every(p => p.source === "openstreetmap")) {
     return res.json({ success: true, configured: true, cacheHit, recommendations: [],
       error: "These nearby places have no searchable menu data. Dish availability and nutrition are unconfirmed.",
@@ -53,16 +60,15 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
         ({ name, locality, distanceKm, latitude, longitude, restaurantUrl })),
     });
   }
-  const profile = req.userId ? await db.get<any>(`SELECT primaryGoal, dietaryPref, allergies, foodLikes, dailyBudget, weightKg FROM UserProfile WHERE userId = ?`, req.userId) : undefined;
-  const vegetarianOnly = /^(vegetarian|vegan|veg)$/i.test(String(profile?.dietaryPref || "").trim());
+  const diet = String(profile?.dietaryPref || "non_vegetarian").trim().toLowerCase();
   const dishes = places.flatMap((p, branch) => p.dishes.filter(d =>
-    d.name?.trim() && d.inStock !== false && (!dishQuery || normalize(d.name) === dishQuery)
+    d.name?.trim() && d.inStock !== false && matchesMenuDiet(d, diet) && (!dishQuery || normalize(d.name) === dishQuery)
   ).map((d, index) => ({
     dishId: `${branch}:${index}`, branch, name: d.name, restaurantName: p.name, restaurantUrl: p.restaurantUrl,
     servingSize: d.servingSize, inStock: d.inStock, isOpenNow: p.isOpenNow,
     priceInr: d.estPriceInr > 0 ? d.estPriceInr : undefined, calories: d.estCalories, proteinG: d.estProteinG,
     carbsG: d.estCarbsG, fatG: d.estFatG, isVeg: d.isVeg, description: `${p.cuisines || ""} ${d.description || ""} ${d.category || ""}`.trim(), category: d.category,
-  }))).filter((dish) => !vegetarianOnly || dish.isVeg === true);
+  })));
   if (!dishes.length && dishQuery && places.some(p => p.dishes.length)) {
     return res.json({ success: true, configured: true, cacheHit, restaurantsFound: 0, dishesFound: 0,
       recommendations: [], error: "No exact match in the nearby menus checked with your diet settings. Clear the dish name to browse." });
@@ -73,8 +79,8 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
     restaurantIdentifiersFound: result.diagnostics?.restaurantIdentifiersFound ?? 0,
     rawMenuRecordsFound: result.diagnostics?.rawMenuRecordsFound ?? 0,
     normalizedDishesFound: result.diagnostics?.normalizedDishesFound ?? 0,
-    error: vegetarianOnly
-      ? "The provider did not identify any menu dishes as vegetarian. FACHS will not guess whether a dish is vegetarian."
+    error: diet !== "non_vegetarian"
+      ? "No menu dishes with a matching dietary label were found nearby."
       : result.diagnostics?.error || "The provider returned no verified menu dish names. No dishes were invented.",
   });
   const complete = dishes.filter(d => d.servingSize && [d.calories, d.proteinG, d.carbsG, d.fatG].every(Number.isFinite));
@@ -88,11 +94,7 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
   const recommendations = dishes.map(({ branch, ...dish }) => {
     const place = places[branch];
     const x = scores.get(dish.dishId);
-    const hasCoordinates = Number.isFinite(place.latitude) && Number.isFinite(place.longitude) &&
-      place.latitude! >= -90 && place.latitude! <= 90 && place.longitude! >= -180 && place.longitude! <= 180;
-    const distanceKm = hasCoordinates
-      ? haversineKm(latitude, longitude, place.latitude!, place.longitude!)
-      : place.distanceKm;
+    const distanceKm = place.distanceKm;
     const healthScore = x ? Math.max(0, Math.min(100, Number(x.healthScore) || 0)) : null;
     const proximityScore = Math.max(0, 100 * (1 - distanceKm / 10));
     const hasMenuData = [dish.calories, dish.proteinG, dish.carbsG, dish.fatG].some(Number.isFinite);
@@ -111,12 +113,6 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
     recommendations: shown, ranking: dishQuery ? "Exact menu matches within 10 km, nearest first." : "Nearby menus within 10 km.",
     dataSource: "Menu listings and separately labelled recipe references" });
 });
-
-function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const r = 6371, dLat = (lat2 - lat1) * Math.PI / 180, dLng = (lng2 - lng1) * Math.PI / 180;
-  const x = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
-  return 2 * r * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
-}
 
 foodRouter.get("/nearby", async (req: AuthedRequest, res) => {
   const { lat, lng, foodId } = req.query;

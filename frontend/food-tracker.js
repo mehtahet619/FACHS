@@ -30,6 +30,7 @@
       button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active));
     });
     root.querySelectorAll(".food-view").forEach((panel) => { panel.hidden = panel.id !== "food-view-" + view; });
+    if (view === "nearby") syncMealSetting();
     if (view === "log") loadLogs().catch((e) => setStatus("food-nearby-status", e.message, true));
   }
   root.querySelectorAll("[data-food-view]").forEach((button) => button.addEventListener("click", () => showView(button.dataset.foodView)));
@@ -619,14 +620,38 @@
       setStatus("food-nearby-status", message, true);
     }
   }
-  $("food-nearby-location").addEventListener("click", () => {
-    if (!navigator.geolocation) return setStatus("food-nearby-status", "Geolocation is unavailable in this browser.", true);
+  async function lookupPlace(query) {
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("limit", "1");
+    url.searchParams.set("q", query);
+    const response = await fetch(url.toString(), { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error("The location search service is temporarily unavailable. Try GPS or another place name.");
+    const matches = await response.json();
+    const match = Array.isArray(matches) ? matches[0] : null;
+    const latitude = Number(match?.lat), longitude = Number(match?.lon);
+    if (!match?.lat || !match?.lon || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+      throw new Error("We couldn't locate that place. Try a more specific area and city, or use GPS.");
+    }
+    return { latitude, longitude, label: match.display_name || query, area: query };
+  }
+  function deviceLocation() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) return reject(new Error("Location unavailable. Enter an area instead."));
+      navigator.geolocation.getCurrentPosition(
+        ({ coords }) => resolve({ latitude: coords.latitude, longitude: coords.longitude, label: "your device location" }),
+        (error) => reject(new Error(error.code === 1 ? "Location permission denied. Enter an area instead." :
+          error.code === 3 ? "Location request timed out. Try again or enter an area." : "Could not get location. Enter an area instead.")),
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }
+      );
+    });
+  }
+  $("food-nearby-location").addEventListener("click", async () => {
     setStatus("food-nearby-status", "Waiting for your location permission…");
-    navigator.geolocation.getCurrentPosition(
-      (position) => nearbyWithCoords(position.coords.latitude, position.coords.longitude, "your device location"),
-      (error) => setStatus("food-nearby-status", error.code === 1 ? "Location permission denied. No location was sent." : error.code === 3 ? "Location request timed out. Try again with GPS enabled." : "Could not get location. Check device location settings and try again.", true),
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }
-    );
+    try {
+      const { latitude, longitude, label } = await deviceLocation();
+      await nearbyWithCoords(latitude, longitude, label);
+    } catch (error) { setStatus("food-nearby-status", error.message, true); }
   });
   $("food-nearby-manual-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -636,25 +661,180 @@
     if (submit) { submit.disabled = true; submit.textContent = "Locating…"; }
     setStatus("food-nearby-status", "Finding nearby food options…");
     try {
-      const url = new URL("https://nominatim.openstreetmap.org/search");
-      url.searchParams.set("format", "jsonv2");
-      url.searchParams.set("limit", "1");
-      url.searchParams.set("q", query);
-      const response = await fetch(url.toString(), { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error("The location search service is temporarily unavailable. Try GPS or another place name.");
-      const matches = await response.json();
-      const match = Array.isArray(matches) ? matches[0] : null;
-      const latitude = Number(match?.lat), longitude = Number(match?.lon);
-      if (!match || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-        throw new Error("We couldn't locate that place. Try a more specific area and city, or use GPS.");
-      }
-      await nearbyWithCoords(latitude, longitude, match.display_name || query);
+      const { latitude, longitude, label } = await lookupPlace(query);
+      await nearbyWithCoords(latitude, longitude, label);
     } catch (error) {
       setStatus("food-nearby-status", error?.message || "Couldn't find that location. Try GPS or another place name.", true);
     } finally {
       if (submit) { submit.disabled = false; submit.textContent = "Search"; }
     }
   });
+
+  // Save only the radius, scoped to this account and browser. No setting means off.
+  const optIn = $("meal-opt-in");
+  const defaultRadius = $("meal-radius");
+  function mealKey() {
+    const auth = window.AuthState;
+    return auth?.status === "AUTHENTICATED" && auth.user?.id ? "fachs:meals:" + auth.user.id : null;
+  }
+  function savedRadius() {
+    const key = mealKey();
+    try {
+      const radius = key && Number(localStorage.getItem(key));
+      return [1, 3, 5, 10].includes(radius) ? radius : null;
+    } catch { return null; }
+  }
+  function syncMealSetting() {
+    const radius = savedRadius();
+    optIn.checked = Boolean(radius);
+    optIn.disabled = !mealKey();
+    defaultRadius.value = String(radius || 3);
+    $("meal-range-setting").hidden = !radius;
+    $("meal-setting-status").textContent = "";
+  }
+  function saveRadius(radius) {
+    const key = mealKey();
+    if (!key) return false;
+    try {
+      if (radius) localStorage.setItem(key, String(radius));
+      else localStorage.removeItem(key);
+      syncMealSetting();
+      if (!radius) $("workout-meals")?.remove();
+      return true;
+    } catch {
+      syncMealSetting();
+      $("meal-setting-status").textContent = "Couldn’t save this setting. Check browser storage permissions.";
+      return false;
+    }
+  }
+  optIn.addEventListener("change", () => saveRadius(optIn.checked ? Number(defaultRadius.value) : null));
+  defaultRadius.addEventListener("change", () => saveRadius(Number(defaultRadius.value)));
+  window.addEventListener("fitos:authenticated", syncMealSetting);
+  window.addEventListener("storage", event => {
+    if (event.key === mealKey() || !event.key) {
+      syncMealSetting();
+      $("workout-meals")?.remove();
+    }
+  });
+  syncMealSetting();
+
+  function mealRow(dish, area) {
+    const coords = Number.isFinite(dish.latitude) && Number.isFinite(dish.longitude);
+    const destination = coords ? dish.latitude + "," + dish.longitude :
+      [dish.restaurantName, dish.locality, area].filter(Boolean).join(", ");
+    const maps = "https://www.google.com/maps/" + (coords ? "dir/?api=1&destination=" : "search/?api=1&query=") + encodeURIComponent(destination);
+    const url = /^https:\/\//i.test(dish.restaurantUrl || "") ? dish.restaurantUrl : "";
+    const km = dish.distanceKm;
+    const meta = [km < 0.01 ? "Under 10 m" : km < 1 ? Math.round(km * 1000) + " m" : km.toFixed(1) + " km"];
+    if (dish.priceInr > 0) meta.push("₹" + Math.round(dish.priceInr));
+    if (dish.servingSize && Number.isFinite(dish.proteinG)) meta.push(dish.proteinG + " g protein · " + dish.servingSize);
+    return `<article class="meal-row">
+      <h3>${esc(dish.dishName)}</h3>
+      <p>${esc([dish.restaurantName, dish.locality].filter(Boolean).join(" · "))}</p>
+      <strong>${esc(meta.join(" · "))}</strong>
+      <div class="meal-actions"><a href="${esc(maps)}" target="_blank" rel="noopener noreferrer">${coords ? "Directions" : "Find on Maps"} ↗</a>
+        ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Menu ↗</a>` : ""}</div>
+    </article>`;
+  }
+
+  window.addEventListener("fachs:workout-completed", ({ detail }) => {
+    const key = mealKey();
+    const content = $("workout-content");
+    const workoutVisible = () => $("screen-workout")?.classList.contains("active");
+    if (!key || !savedRadius() || !content || !workoutVisible()) return;
+    $("workout-meals")?.remove();
+    const panel = doc.createElement("section");
+    panel.id = "workout-meals";
+    panel.setAttribute("aria-labelledby", "meal-title");
+    panel.innerHTML = `<div class="meal-actions"><h2 id="meal-title">Meals nearby</h2>
+        <select id="meal-distance" aria-label="Search radius">${defaultRadius.innerHTML}</select></div>
+      <p role="status" id="meal-status">Use your location or enter an area to see nearby dishes.</p>
+      <div id="meal-list"></div>
+      <div class="meal-actions"><button type="button" id="meal-gps">Use my location</button>
+        <button type="button" id="meal-area" aria-controls="meal-place" aria-expanded="false">Search area</button></div>
+      <form id="meal-place" hidden><label for="meal-query">Area, landmark or address</label>
+        <div class="meal-actions"><input id="meal-query" maxlength="120" required />
+        <button type="submit">Search</button></div></form>
+      <button type="button" id="meal-off">Turn off post-workout meals</button>`;
+    const summary = content.querySelector(".workout-day-complete-card, .workout-complete-card");
+    if (summary) {
+      if (summary.matches(".workout-day-complete-card")) content.prepend(summary);
+      summary.after(panel);
+    } else content.prepend(panel);
+    const radius = $("meal-distance"), status = $("meal-status"), list = $("meal-list");
+    const form = $("meal-place"), area = $("meal-area"), query = $("meal-query");
+    const gps = $("meal-gps");
+    radius.value = String(savedRadius());
+    let request = 0, origin = null;
+    function showArea(visible) {
+      form.hidden = !visible;
+      area.setAttribute("aria-expanded", String(visible));
+    }
+    async function findMeals(locate) {
+      const id = ++request;
+      const current = () => id === request && panel.isConnected && workoutVisible() &&
+        key === mealKey() && savedRadius() === Number(radius.value);
+      if (!current()) return;
+      list.replaceChildren();
+      status.textContent = "Finding your location…";
+      origin = null;
+      try {
+        const point = await locate();
+        if (!current()) return;
+        origin = point;
+        const { latitude, longitude, label } = origin;
+        const radiusKm = Number(radius.value);
+        status.textContent = `Checking menus within ${radiusKm} km of ${label}…`;
+        const result = await api("/food/healthy-nearby", {
+          method: "POST", body: { latitude, longitude, radiusKm, postWorkout: true }, timeoutMs: 150000,
+        });
+        if (!current()) return;
+        if (!result?.postWorkout || result.radiusKm !== radiusKm) throw new Error();
+        const meals = result.recommendations.filter(d => d.dishName && d.restaurantName && d.inStock !== false &&
+          d.isOpenNow !== false && Number.isFinite(d.distanceKm) && d.distanceKm >= 0 && d.distanceKm <= radiusKm);
+        const diet = result.dietaryPref.replace(/_/g, "-");
+        if (!meals.length) {
+          status.textContent = result.message || `No matches for your ${diet} diet within ${radiusKm} km of ${label}. Change the radius or search another area.`;
+          return;
+        }
+        status.textContent = `Your ${diet} diet · Within ${radiusKm} km of ${label}`;
+        list.innerHTML = meals.slice(0, 3).map(d => mealRow(d, origin.area)).join("") +
+          "<p>Check hours, availability and allergens with the restaurant before you go.</p>";
+      } catch (error) {
+        if (!current()) return;
+        status.textContent = !origin ? (error.message || "Location unavailable. Enter an area below.") :
+          error.status === 409 ? "Set your dietary preference in Profile first." : "Menus are unavailable right now. Try again in a moment.";
+        if (!origin) showArea(true);
+      }
+    }
+    radius.addEventListener("change", () => {
+      if (!saveRadius(Number(radius.value))) {
+        radius.value = String(savedRadius());
+        status.textContent = $("meal-setting-status").textContent;
+        return;
+      }
+      const last = origin;
+      if (last) void findMeals(() => last);
+    });
+    gps.addEventListener("click", () => { showArea(false); void findMeals(deviceLocation); });
+    area.addEventListener("click", () => {
+      showArea(form.hidden);
+      if (!form.hidden) query.focus();
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const place = query.value.trim();
+      if (place) void findMeals(() => lookupPlace(place));
+    });
+    $("meal-off").addEventListener("click", () => {
+      if (!saveRadius(null)) status.textContent = $("meal-setting-status").textContent;
+    });
+    if (detail?.justFinished === true) {
+      (summary || panel).scrollIntoView?.({ block: "start" });
+      void findMeals(deviceLocation);
+    }
+  });
+
   root.addEventListener("click", (event) => {
     const link = event.target.closest("a");
     if (link && link.href && !link.href.startsWith(window.location.origin)) link.rel = "noopener noreferrer";

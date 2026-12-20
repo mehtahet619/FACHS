@@ -30,6 +30,8 @@ interface FoodDish {
   description?: string;
   priceInr?: number;
   isVeg?: boolean;
+  dietType?: NearbyPlace["dishes"][number]["dietType"];
+  allergens?: string;
   inStock?: boolean;
   imageUrl?: string;
   calories?: number;
@@ -349,13 +351,16 @@ export class ApifySwiggyMapsProvider {
         const distance = raw.distance ?? raw.distanceKm ?? raw.distance_km ?? raw.Distance ??
           raw.distanceText ?? raw.distance_text ?? raw.distanceFromUser ?? raw.distance_from_user ??
           nested.distance ?? nested.distanceKm ?? nested.distance_km;
+        const open = String(raw.isOpenNow ?? raw.isOpen ?? raw.is_open ?? nested.isOpen ?? raw.openStatus ?? "").trim().toLowerCase();
         return {
           ...restaurant,
+          isOpen: ["false", "0", "no", "closed"].includes(open) ? false :
+            ["true", "1", "yes", "open"].includes(open) ? true : undefined,
           id,
           restaurantId: firstText(raw.restaurantId, raw.restaurant_id, raw.restaurantID, raw.resId, raw.res_id, nested.id, nested.restaurant_id) || id,
           name,
-          latitude: latitude == null ? undefined : Number(latitude),
-          longitude: longitude == null ? undefined : Number(longitude),
+          latitude: firstText(latitude) ? Number(latitude) : undefined,
+          longitude: firstText(longitude) ? Number(longitude) : undefined,
           distance: typeof distance === "string" || typeof distance === "number" ? distance : undefined,
           rating: raw.rating ?? raw.avgRating ?? raw.Ratingrating ?? raw.ratingValue ?? 0,
           cuisines: firstText(raw.cuisines, raw.Cuisinescuisines, raw.cuisine, nested.cuisines),
@@ -490,9 +495,12 @@ export class ApifySwiggyMapsProvider {
         const description = this.firstString(item, ["description", "itemDescription", "desc"]);
         const category = this.firstString(item, ["category", "categoryName", "menuCategory"]);
         const stock = String(item.inStock ?? item.in_stock ?? item.isAvailable ?? "").trim().toLowerCase();
-        if (!name || ["0", "false", "no", "out of stock", "unavailable"].includes(stock)) return null;
+        if (!name || ["0", "false", "no", "out of stock", "out_of_stock", "sold out", "unavailable"].includes(stock)) return null;
         const inStock = ["1", "true", "yes", "available", "in stock"].includes(stock) ? true : undefined;
         const restaurant = restaurantMap.get(restaurantId);
+        const isVeg = this.normalizeVegetarianFlag(item.isVeg ?? item.is_veg ?? item.veg ?? item.vegetarian ?? item.vegOnly ?? item.veg_only);
+        const allergens = Array.isArray(item.allergens) ? item.allergens.filter(a => typeof a === "string").join(", ") :
+          this.firstString(item, ["allergens", "allergenInfo"]);
         return {
           id: id || `${restaurantId || "nearby"}-${name}`,
           restaurantId: restaurantId || "unknown",
@@ -502,7 +510,9 @@ export class ApifySwiggyMapsProvider {
           category,
           description,
           priceInr: price,
-          isVeg: this.normalizeVegetarianFlag(item.isVeg ?? item.is_veg ?? item.veg ?? item.vegetarian ?? item.vegOnly ?? item.veg_only),
+          isVeg,
+          dietType: this.menuDiet(item, isVeg),
+          allergens,
           inStock,
           imageUrl: this.firstString(item, ["imageUrl", "image", "image_url"]),
           ...this.nutrition(item),
@@ -517,6 +527,20 @@ export class ApifySwiggyMapsProvider {
       if (!previous || count(dish) > count(previous)) unique.set(key, dish);
     }
     return [...unique.values()];
+  }
+
+  // Preserve explicit menu labels. In particular, a veg flag alone says nothing about dairy.
+  private menuDiet(item: Record<string, unknown>, isVeg?: boolean): FoodDish["dietType"] {
+    const attributes = item.itemAttribute as Record<string, unknown> | undefined;
+    const label = String(item.dietType ?? item.diet_type ?? item.vegClassifier ?? attributes?.vegClassifier ?? item.isVeg ?? "")
+      .trim().toLowerCase().replace(/[ -]/g, "_");
+    if (["non_veg", "non_vegetarian", "nonveg"].includes(label)) return "non_vegetarian";
+    if (["egg", "eggetarian", "egg_only"].includes(label)) return "eggetarian";
+    if (isVeg === false) return "non_vegetarian";
+    const vegan = this.normalizeVegetarianFlag(item.isVegan ?? item.is_vegan ?? item.vegan);
+    if (vegan === true || (label === "vegan" && vegan !== false)) return "vegan";
+    if (isVeg === true || ["veg", "vegetarian", "pure_veg"].includes(label)) return "vegetarian";
+    return undefined;
   }
 
   private normalizeVegetarianFlag(value: unknown): boolean | undefined {
@@ -659,6 +683,8 @@ export class ApifySwiggyMapsProvider {
             description: dish.description,
             category: dish.category,
             isVeg: dish.isVeg,
+            dietType: dish.dietType,
+            allergens: dish.allergens,
             inStock: dish.inStock,
             imageUrl: dish.imageUrl,
             estCalories: dish.calories,
@@ -697,28 +723,13 @@ export class ApifySwiggyMapsProvider {
   private parseDistanceKm(value?: string | number): number | undefined {
     if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : undefined;
     if (typeof value !== "string" || !value.trim()) return undefined;
-    const normalized = value.trim().toLowerCase().replace(/,/g, "");
-    let start = -1;
-    let end = -1;
-    let decimalSeen = false;
-    for (let index = 0; index < normalized.length; index += 1) {
-      const character = normalized[index];
-      if (character >= "0" && character <= "9") {
-        if (start === -1) start = index;
-        end = index + 1;
-      } else if (character === "." && start !== -1 && !decimalSeen) {
-        decimalSeen = true;
-        end = index + 1;
-      } else if (start !== -1) {
-        break;
-      }
-    }
-    const amount = start === -1 ? Number.NaN : Number(normalized.slice(start, end));
-    if (!Number.isFinite(amount) || amount < 0) return undefined;
-    const isMetres = normalized.includes("meter") || normalized.endsWith(" m") || normalized === "m";
-    const isKilometres = normalized.includes("km") || normalized.includes("kilometer") || normalized.includes("kilometre");
-    if (isMetres && !isKilometres) return amount / 1000;
-    return amount;
+    // Reject durations, negative numbers and unsupported units instead of
+    // interpreting the first number in arbitrary provider text as kilometres.
+    const match = /^(\d+\.\d+|\d+)\s*(km|kilometres?|kilometers?|m|metres?|meters?)?$/i.exec(value.trim());
+    if (!match) return undefined;
+    const amount = Number(match[1]);
+    if (!Number.isFinite(amount)) return undefined;
+    return match[2]?.toLowerCase().startsWith("m") ? amount / 1000 : amount;
   }
 
   /**

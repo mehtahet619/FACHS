@@ -36,6 +36,8 @@ export interface NearbyPlace {
     description?: string;
     category?: string;
     isVeg?: boolean;
+    dietType?: "vegan" | "vegetarian" | "eggetarian" | "non_vegetarian";
+    allergens?: string;
     inStock?: boolean;
     imageUrl?: string;
     servingSize?: string;

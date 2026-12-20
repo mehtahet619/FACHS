@@ -106,7 +106,7 @@ export function generateMealPlanFromFoods(
 // dietType filtering: vegan is a subset of vegetarian, etc. Since the Food
 // table stores a single dietType per row we accept a compatible-category
 // list rather than a strict equality.
-function compatibleDietTypes(pref: string): string[] {
+export function compatibleDietTypes(pref: string): string[] {
   const map: Record<string, string[]> = {
     vegan: ["vegan"],
     vegetarian: ["vegan", "vegetarian"],
