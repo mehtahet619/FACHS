@@ -65,3 +65,12 @@ test("skip closed places, sold-out, duplicate and allergy matches, then diversif
   assert.deepEqual(postWorkoutMeals([places[3]], profile), []);
   assert.equal(postWorkoutMeals(places, veg)[0].dishName, "Snack");
 });
+
+test("an egg exclusion uses menu labels and whole words", () => {
+  const meals = place("cafe", 1, { dishes: [
+    { name: "Veggie wrap", isVeg: true, estPriceInr: 0 },
+    { name: "Breakfast roll", dietType: "eggetarian", estPriceInr: 0 },
+  ] });
+  assert.deepEqual(postWorkoutMeals([meals], { dietaryPref: "eggetarian", allergies: "egg" })
+    .map(d => d.dishName), ["Veggie wrap"]);
+});

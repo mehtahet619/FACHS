@@ -125,18 +125,18 @@
 
 /* Optional post-workout suggestions share the workout and diet themes. */
 .meal-setting label, .meal-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
-.meal-setting label { color:var(--ink); font-size:15px; font-weight:700; cursor:pointer; }
+.meal-setting label { display:grid; grid-template-columns:1fr auto; min-height:44px; color:var(--ink); font-size:15px; font-weight:700; cursor:pointer; }
 .meal-setting label[hidden], #meal-place[hidden] { display:none; }
-.meal-setting p, #workout-meals p { color:var(--muted); font-size:13px; line-height:1.5; margin:6px 0; }
+#screen-diet .food-tool-card.meal-setting p, #workout-meals p { color:var(--muted); font-size:13px; line-height:1.5; margin:6px 0; }
 .meal-setting p:empty { display:none; }
 #meal-range-setting { padding-top:10px; margin-top:12px; border-top:1px solid var(--border); font-size:13px; }
-#meal-opt-in { appearance:none; cursor:pointer; flex:0 0 42px; width:42px; min-height:24px; height:24px; padding:3px; border:none; border-radius:24px; background:#758278; margin:0; }
-#meal-opt-in::before { content:""; display:block; width:18px; height:18px; border-radius:50%; background:white; }
-#meal-opt-in:checked { background:#087653; }
-#meal-opt-in:checked::before { transform:translateX(18px); }
+#screen-diet #meal-opt-in { appearance:none; cursor:pointer; flex:0 0 42px; width:42px; min-height:24px; height:24px; padding:3px; border:none; border-radius:24px; background:#758278 !important; margin:0; }
+#screen-diet #meal-opt-in::before { content:""; display:block; width:18px; height:18px; border-radius:50%; background:white; }
+#screen-diet #meal-opt-in:checked { background:#087653 !important; }
+#screen-diet #meal-opt-in:checked::before { transform:translateX(18px); }
 #workout-meals { padding:18px; background:var(--card); color:var(--ink); border:1px solid var(--border); border-radius:18px; overflow-wrap:anywhere; }
 #workout-meals h2 { font-size:21px; line-height:1.2; letter-spacing:-.03em; margin:0; }
-#meal-radius, #meal-distance, #meal-query { width:auto; min-height:40px; border:1px solid var(--border); border-radius:10px; background:var(--surface-soft); color:var(--ink); font:inherit; font-size:14px; padding:7px 10px; }
+#screen-diet #meal-radius, #meal-distance, #meal-query { width:auto; min-height:40px; border:1px solid var(--border); border-radius:10px; background:var(--surface-soft); color:var(--ink); font:inherit; font-size:14px; padding:7px 10px; }
 #meal-distance, #meal-radius { font-weight:650; }
 #workout-meals button, #workout-meals a { display:inline-flex; align-items:center; min-height:40px; cursor:pointer; padding:0; border:none; background:none; color:#087653; font:inherit; font-size:13px; font-weight:700; text-decoration:none; }
 html[data-theme="dark"] #workout-meals :is(a, button) { color:#90dfc6; }

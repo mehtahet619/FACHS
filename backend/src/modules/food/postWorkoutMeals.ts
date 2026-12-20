@@ -31,10 +31,14 @@ const allergyGroups = [
   ["peanut", "peanuts", "groundnut", "groundnuts", "moongfali"],
   ["nut", "nuts", "almond", "cashew", "kaju", "badam", "pistachio", "walnut", "peanut"],
   ["soy", "soya", "tofu", "soybean"],
-  ["egg", "eggs", "omelet", "anda"],
+  ["egg", "eggs", "omelet", "omelette", "anda"],
 ];
+function words(text: string) {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
 function allergyTerms(allergies: string) {
-  return allergies.toLowerCase().split(",").map(a => a.trim()).filter(Boolean)
+  return allergies.split(",").map(words).filter(Boolean)
     .flatMap(a => allergyGroups.find(group => group.includes(a)) ?? [a]);
 }
 
@@ -45,8 +49,8 @@ export function postWorkoutMeals(places: NearbyPlace[], profile: MealProfile) {
     if (!place.name?.trim() || place.isOpenNow === false) return [];
     return place.dishes.filter(d => {
       if (!d.name?.trim() || d.inStock === false || !matchesMenuDiet(d, profile.dietaryPref)) return false;
-      const text = [d.name, d.description, d.category, d.allergens, d.dietType === "eggetarian" ? "egg" : ""].join(" ").toLowerCase();
-      if (exclude.some(term => text.includes(term))) return false;
+      const text = " " + words([d.name, d.description, d.category, d.allergens, d.dietType === "eggetarian" ? "egg" : ""].join(" ")) + " ";
+      if (exclude.some(term => text.includes(" " + term + " ") || text.includes(" " + term + "s "))) return false;
       const key = JSON.stringify([place.id, d.name.trim().toLowerCase()]);
       if (seen.has(key)) return false;
       seen.add(key);

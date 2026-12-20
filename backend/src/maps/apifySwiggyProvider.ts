@@ -725,11 +725,13 @@ export class ApifySwiggyMapsProvider {
     if (typeof value !== "string" || !value.trim()) return undefined;
     // Reject durations, negative numbers and unsupported units instead of
     // interpreting the first number in arbitrary provider text as kilometres.
-    const match = /^(\d+\.\d+|\d+)\s*(km|kilometres?|kilometers?|m|metres?|meters?)?$/i.exec(value.trim());
+    const match = /^(\d+\.\d+|\d+)\s*([a-z]*)$/.exec(value.trim().toLowerCase());
     if (!match) return undefined;
     const amount = Number(match[1]);
     if (!Number.isFinite(amount)) return undefined;
-    return match[2]?.toLowerCase().startsWith("m") ? amount / 1000 : amount;
+    const unit = match[2];
+    if (["m", "metre", "metres", "meter", "meters"].includes(unit)) return amount / 1000;
+    return ["", "km", "kilometre", "kilometres", "kilometer", "kilometers"].includes(unit) ? amount : undefined;
   }
 
   /**

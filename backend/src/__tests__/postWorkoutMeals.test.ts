@@ -62,6 +62,27 @@ test("only a successful finish can start an opted-in nearby search, scoped to th
     await w.loadWorkout();
     expect(gps).toHaveBeenCalledTimes(1);
     expect(meals).toHaveBeenCalledTimes(1);
+    w.navigator.geolocation.getCurrentPosition = (_ok: unknown, deny: (reason: { code: number }) => void) => deny({ code: 1 });
+    $("meal-gps").click();
+    await vi.waitFor(() => expect($("meal-place").hidden).toBe(false));
+    expect(meals).toHaveBeenCalledTimes(1);
+    w.AbortSignal = AbortSignal;
+    w.fetch = async () => ({ ok: true, json: async () => [{ lat: "21.6", lon: "72.9", display_name: "New area" }] });
+    $("meal-query").value = "New area";
+    $("meal-place").querySelector("button").click();
+    await vi.waitFor(() => expect($("meal-status").textContent).toContain("New area"));
+    expect(meals).toHaveBeenLastCalledWith({ latitude: 21.6, longitude: 72.9, radiusKm: 3, postWorkout: true });
+    let grant = () => {};
+    w.navigator.geolocation.getCurrentPosition = (ok: (value: { coords: typeof coords }) => void) => {
+      grant = () => ok({ coords });
+    };
+    $("meal-gps").click();
+    $("meal-off").click();
+    grant();
+    await Promise.resolve();
+    expect(meals).toHaveBeenCalledTimes(2);
+    expect($("workout-meals")).toBeNull();
+    $("meal-opt-in").click();
     w.AuthState.authenticated({ id: "second", profileComplete: true });
     await w.loadWorkout();
     expect($("workout-meals")).toBeNull();

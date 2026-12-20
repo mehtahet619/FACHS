@@ -630,7 +630,8 @@
     const matches = await response.json();
     const match = Array.isArray(matches) ? matches[0] : null;
     const latitude = Number(match?.lat), longitude = Number(match?.lon);
-    if (!match?.lat || !match?.lon || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    if (!String(match?.lat ?? "").trim() || !String(match?.lon ?? "").trim() ||
+      !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
       throw new Error("We couldn't locate that place. Try a more specific area and city, or use GPS.");
     }
     return { latitude, longitude, label: match.display_name || query, area: query };
@@ -709,7 +710,10 @@
   }
   optIn.addEventListener("change", () => saveRadius(optIn.checked ? Number(defaultRadius.value) : null));
   defaultRadius.addEventListener("change", () => saveRadius(Number(defaultRadius.value)));
-  window.addEventListener("fitos:authenticated", syncMealSetting);
+  window.addEventListener("fitos:authenticated", () => {
+    $("workout-meals")?.remove();
+    syncMealSetting();
+  });
   window.addEventListener("storage", event => {
     if (event.key === mealKey() || !event.key) {
       syncMealSetting();
