@@ -731,11 +731,13 @@
     const km = dish.distanceKm;
     const meta = [km < 0.01 ? "Under 10 m" : km < 1 ? Math.round(km * 1000) + " m" : km.toFixed(1) + " km"];
     if (dish.priceInr > 0) meta.push("₹" + Math.round(dish.priceInr));
-    if (dish.servingSize && Number.isFinite(dish.proteinG)) meta.push(dish.proteinG + " g protein · " + dish.servingSize);
+    if (dish.servingSize) meta.push(dish.servingSize);
     return `<article class="meal-row">
       <h3>${esc(dish.dishName)}</h3>
       <p>${esc([dish.restaurantName, dish.locality].filter(Boolean).join(" · "))}</p>
       <strong>${esc(meta.join(" · "))}</strong>
+      <p>${esc([["Calories", dish.calories, " kcal"], ["Protein", dish.proteinG, " g"], ["Carbs", dish.carbsG, " g"], ["Fat", dish.fatG, " g"]].map(([label, value, unit]) => label + ": " + (Number.isFinite(value) ? value + unit : "Not listed")).join(" · "))}</p>
+      <p>Menu-reported nutrition; confirm portion and availability.</p>
       <div class="meal-actions"><a href="${esc(maps)}" target="_blank" rel="noopener noreferrer">${coords ? "Directions" : "Find on Maps"} ↗</a>
         ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Menu ↗</a>` : ""}</div>
     </article>`;
@@ -798,7 +800,7 @@
           d.isOpenNow !== false && Number.isFinite(d.distanceKm) && d.distanceKm >= 0 && d.distanceKm <= radiusKm);
         const diet = result.dietaryPref.replace(/_/g, "-");
         if (!meals.length) {
-          status.textContent = result.message || `No matches for your ${diet} diet within ${radiusKm} km of ${label}. Change the radius or search another area.`;
+          status.textContent = result.message || `No suitable protein-rich meals with complete portion nutrition found for your ${diet} diet within ${radiusKm} km of ${label}. Try another area or radius.`;
           return;
         }
         status.textContent = `Your ${diet} diet · Within ${radiusKm} km of ${label}`;
