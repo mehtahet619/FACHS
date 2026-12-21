@@ -1362,35 +1362,70 @@ function renderTodayError(el, message) {
 /* ================= WORKOUT ================= */
 let workoutGymCheckedIn = false;
 let workoutLoadGeneration = 0;
+let workoutDurationDraft = null;
 
 function currentWorkoutView(generation) {
   return generation === workoutLoadGeneration && AuthState.status === "AUTHENTICATED"
     && $("screen-workout").classList.contains("active");
 }
 
-function openGymAttendance() {
-  workoutGymCheckedIn = false;
-  startWorkoutCountdown(null);
-  $("workout-content").replaceChildren();
-  $("workout-scan-area").replaceChildren();
-  navigate("/gym", true);
+// Keep the plan usable even when attendance is unavailable. Only an explicit
+// check-in action should take the member out of the Workout tab.
+function showWorkoutCheckIn(feedback, unavailable = false) {
+  if (!feedback) return;
+  feedback.className = unavailable ? "banner banner-error" : "banner banner-info";
+  feedback.setAttribute("role", "status");
+  feedback.textContent = unavailable
+    ? "Couldn't verify today's gym check-in. "
+    : feedback.id === "workout-preview-attendance"
+      ? "Check in to resume this workout. "
+      : "Check in before generating your workout. ";
+  const action = document.createElement("button");
+  action.type = "button";
+  action.id = "workout-check-in-action";
+  action.className = "btn btn-primary";
+  action.textContent = unavailable ? "Retry check-in status" : "Go to Gym check-in";
+  action.addEventListener("click", () => unavailable ? loadWorkout() : navigate("/gym"));
+  feedback.appendChild(action);
+}
+
+// A trip to Gym or a retry should keep the duration for this plan step.
+function keepWorkoutDuration(input, plan) {
+  const key = [AuthState.generation, getLocalDateKey(), plan?.cycleId, plan?.currentIndex, input.id].join(":");
+  if (workoutDurationDraft?.key === key) input.value = workoutDurationDraft.value;
+  input.addEventListener("input", () => { workoutDurationDraft = { key, value: input.value }; });
+}
+
+async function allowWorkoutBuild(attendance, button, feedback) {
+  const generation = workoutLoadGeneration;
+  button.disabled = true;
+  feedback.textContent = "Checking attendance…";
+  const checkedIn = await attendance;
+  if (!currentWorkoutView(generation) || !button.isConnected) return false;
+  if (checkedIn !== true) {
+    showWorkoutCheckIn(feedback, checkedIn == null);
+    return false;
+  }
+  feedback.textContent = "";
+  return true;
 }
 
 async function loadWorkout({ justFinished = false } = {}) {
   const generation = ++workoutLoadGeneration;
   workoutGymCheckedIn = false;
+  startWorkoutCountdown(null);
   const el = $("workout-content");
   $("workout-focus-label").textContent = "";
   $("workout-scan-area").replaceChildren();
-  el.innerHTML = `<div class="empty-state" role="status">Checking today's attendance…</div>`;
+  el.innerHTML = `<div class="empty-state" role="status">Loading workout…</div>`;
   try {
-    // The tab and direct workout URLs share this check. Saved equipment
-    // and a pending workout are never evidence of today's attendance.
-    const gymStatus = await Api.get("/gym/today");
-    if (!currentWorkoutView(generation)) return;
-    if (gymStatus?.checkedIn !== true) return openGymAttendance();
-    workoutGymCheckedIn = true;
-    el.innerHTML = `<div class="empty-state" role="status">Loading workout…</div>`;
+    const attendance = Api.get("/gym/today")
+      .then(status => typeof status?.checkedIn === "boolean" ? status.checkedIn : null)
+      .catch(() => null)
+      .then(checkedIn => {
+        if (currentWorkoutView(generation)) workoutGymCheckedIn = checkedIn === true;
+        return checkedIn;
+      });
     const [plan, loadedProfile] = await Promise.all([
       Api.get("/workouts/plan"),
       Api.get("/user/profile").catch(() => null),
@@ -1407,16 +1442,18 @@ async function loadWorkout({ justFinished = false } = {}) {
     }
     if (!currentWorkoutView(generation)) return;
     renderWorkoutScanButton();
-    if (plan?.dailyWorkoutLocked === true) {
-      await renderGenerateWorkoutPrompt(plan);
-    } else if (workout) {
-      if (workout.needsRegeneration && workout.canRegenerate) {
-        renderLegacyWorkoutRefresh(workout, plan);
-      } else {
-        renderWorkout(workout, plan);
-      }
+    if (plan?.dailyWorkoutLocked === true || !workout) {
+      await renderGenerateWorkoutPrompt(plan, attendance);
+    } else if (workout.needsRegeneration && workout.canRegenerate) {
+      await renderLegacyWorkoutRefresh(workout, plan, attendance);
     } else {
-      await renderGenerateWorkoutPrompt(plan);
+      renderWorkout(workout, plan);
+      if (!workoutGymCheckedIn && workout.status !== "completed") {
+        const checkedIn = await attendance;
+        if (!currentWorkoutView(generation)) return;
+        if (workoutGymCheckedIn) renderWorkout(workout, plan);
+        else showWorkoutCheckIn($("workout-preview-attendance"), checkedIn == null);
+      }
     }
     if (currentWorkoutView(generation) && (justFinished || plan?.dailyWorkoutLocked || workout?.status === "completed")) {
       // The food tracker handles opt-in and location independently of saving the workout.
@@ -1424,7 +1461,7 @@ async function loadWorkout({ justFinished = false } = {}) {
     }
   } catch (error) {
     if (!currentWorkoutView(generation)) return;
-    const message = workoutGymCheckedIn ? error.message : "Couldn't verify today's gym attendance. Check your connection and try again.";
+    const message = error.message || "Couldn't load your workout. Please try again.";
     el.innerHTML = `<div class="empty-state" role="alert">${escapeWorkoutText(message)}</div>
       <button type="button" class="btn btn-outline" id="retry-workout-load">Try again</button>`;
     $("retry-workout-load").addEventListener("click", loadWorkout);
@@ -1435,14 +1472,16 @@ async function loadWorkout({ justFinished = false } = {}) {
 // handling, including a check-in that expired while the screen was open.
 async function buildTodaysWorkout(request, plan) {
   const generation = workoutLoadGeneration;
-  if (!currentWorkoutView(generation)) return;
-  if (!workoutGymCheckedIn) return openGymAttendance();
+  if (!currentWorkoutView(generation) || !workoutGymCheckedIn) return;
   try {
     const generated = await Api.post("/workouts/generate", request, { timeoutMs: 30000 });
     if (currentWorkoutView(generation)) renderGeneratedWorkout(generated, plan);
   } catch (error) {
     if (!currentWorkoutView(generation)) return;
-    if (error?.body?.code === "GYM_CHECKIN_REQUIRED") return openGymAttendance();
+    if (error?.body?.code === "GYM_CHECKIN_REQUIRED") {
+      workoutGymCheckedIn = false;
+      startWorkoutCountdown(null);
+    }
     throw error;
   }
 }
@@ -1451,6 +1490,7 @@ function renderGeneratedWorkout(generated, plan) {
   if (!generated?.workout || !Array.isArray(generated.exercises) || generated.exercises.length === 0) {
     throw new Error("FACHS did not return a workout. Please try again.");
   }
+  workoutDurationDraft = null;
   renderWorkout({
     ...generated.workout,
     exercises: generated.exercises.map((exercise) => ({
@@ -1471,7 +1511,7 @@ function showWorkoutDurationError(input, feedback) {
   input.focus();
 }
 
-function renderLegacyWorkoutRefresh(workout, plan) {
+async function renderLegacyWorkoutRefresh(workout, plan, attendance) {
   const el = $("workout-content");
   const focus = plan?.nextWorkout?.label || workout.focus || "today's plan";
   const muscles = plan?.nextWorkout?.muscles?.length
@@ -1487,15 +1527,19 @@ function renderLegacyWorkoutRefresh(workout, plan) {
       <div class="card-label">Refresh today's workout</div>
       <p class="card-sub">FACHS will build your ${escapeWorkoutText(focus)} session for ${escapeWorkoutText(muscles)}, using the duration you choose today and today's equipment.${completedSetCount ? ` ${completedSetCount} logged set${completedSetCount === 1 ? " stays" : "s stay"} in your history.` : ""}</p>
       <div class="field"><label for="refresh-workout-duration">How long can you train today? (minutes)</label><input id="refresh-workout-duration" type="number" min="15" max="180" step="1" placeholder="Choose today's duration" required /></div>
-      <button class="btn btn-primary" id="refresh-plan-workout">Build workout for this plan</button>
       <div id="refresh-plan-workout-feedback" aria-live="polite"></div>
+      <button class="btn btn-primary" id="refresh-plan-workout" aria-describedby="refresh-plan-workout-feedback" disabled>Build workout for this plan</button>
     </section>
   `;
   const button = $("refresh-plan-workout");
   const durationInput = $("refresh-workout-duration");
+  keepWorkoutDuration(durationInput, plan);
+  const feedback = $("refresh-plan-workout-feedback");
+  if (!await allowWorkoutBuild(attendance, button, feedback)) return;
+  button.disabled = false;
   button.addEventListener("click", async () => {
     if (!isWorkoutDurationValid(durationInput)) {
-      showWorkoutDurationError(durationInput, $("refresh-plan-workout-feedback"));
+      showWorkoutDurationError(durationInput, feedback);
       return;
     }
     button.disabled = true;
@@ -1509,11 +1553,11 @@ function renderLegacyWorkoutRefresh(workout, plan) {
       }
       await buildTodaysWorkout(request, plan);
     } catch (error) {
-      const feedback = $("refresh-plan-workout-feedback");
+      button.textContent = "Build workout for this plan";
+      if (!workoutGymCheckedIn) return showWorkoutCheckIn(feedback);
       feedback.className = "banner banner-error";
       feedback.textContent = error.message || "Could not build today's workout.";
       button.disabled = false;
-      button.textContent = "Build workout for this plan";
     }
   });
 }
@@ -1744,7 +1788,7 @@ function renderActivePlanCard(plan) {
   `;
 }
 
-async function renderGenerateWorkoutPrompt(plan) {
+async function renderGenerateWorkoutPrompt(plan, attendance) {
   const labelText = plan?.activePlan
     ? `${plan.activePlan.structureLabel || plan.activePlan} · ${plan.cycleStatus}`
     : "Choose a workout structure";
@@ -1773,11 +1817,11 @@ async function renderGenerateWorkoutPrompt(plan) {
   wirePlanActions(plan);
 
   if (plan.nextWorkout && plan.cycleStatus === "IN_PROGRESS") {
-    await renderWorkoutEquipmentPicker(plan, el);
+    await renderWorkoutEquipmentPicker(plan, el, attendance);
   }
 }
 
-async function renderWorkoutEquipmentPicker(plan, parent) {
+async function renderWorkoutEquipmentPicker(plan, parent, attendance) {
   const card = document.createElement("section");
   card.className = "card equipment-picker-card";
   const heading = document.createElement("div");
@@ -1785,7 +1829,7 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   heading.textContent = "Today's workout";
   const description = document.createElement("p");
   description.className = "card-sub";
-  description.textContent = "FACHS will automatically use the equipment saved in your Gym Scan profile. To add or remove equipment, use the Scan tab. You won't need to select machines again for each workout.";
+  description.textContent = "Your workout uses your saved equipment. You can update it in the Scan tab.";
   const durationField = document.createElement("div");
   durationField.className = "field";
   const durationLabel = document.createElement("label");
@@ -1793,6 +1837,7 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   durationLabel.textContent = "How long can you train today? (minutes)";
   const durationInput = document.createElement("input");
   durationInput.id = "workout-duration-minutes";
+  keepWorkoutDuration(durationInput, plan);
   durationInput.type = "number";
   durationInput.min = "15";
   durationInput.max = "180";
@@ -1801,7 +1846,11 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   durationInput.required = true;
   durationField.append(durationLabel, durationInput);
   const feedback = document.createElement("div");
+  feedback.id = "build-workout-feedback";
+  feedback.setAttribute("aria-live", "polite");
   const buildButton = document.createElement("button");
+  buildButton.id = "build-workout-btn";
+  buildButton.setAttribute("aria-describedby", feedback.id);
   buildButton.type = "button";
   buildButton.className = "btn btn-primary";
   buildButton.textContent = "Build today's workout";
@@ -1810,15 +1859,27 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
   const muscleButtons = [...parent.querySelectorAll("#workout-muscle-choices button[data-unit-key]")];
   parent.appendChild(card);
 
+  const canBuild = allowWorkoutBuild(attendance, buildButton, feedback);
   let gymProfile;
   try {
     gymProfile = await Api.get("/equipment/gym-profile");
   } catch (error) {
+    if (!await canBuild) return;
     feedback.className = "banner banner-error";
     feedback.textContent = error.message || "Could not load your saved gym profile.";
     buildButton.disabled = true;
     return;
   }
+  if (gymProfile?.gymTourCompleted) {
+    const count = Array.isArray(gymProfile.equipment) ? gymProfile.equipment.length : 0;
+    const summary = document.createElement("div");
+    summary.className = "banner banner-info";
+    summary.textContent = count
+      ? `Saved gym profile · ${count} equipment ${count === 1 ? "item" : "items"}`
+      : "Saved gym profile · bodyweight exercises only";
+    card.insertBefore(summary, durationField);
+  }
+  if (!await canBuild || !card.isConnected) return;
   buildButton.disabled = false;
   if (!gymProfile?.gymTourCompleted || gymProfile.lastConfirmedDate !== getLocalDateKey()) {
     feedback.className = "banner banner-info";
@@ -1829,14 +1890,6 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
     buildButton.addEventListener("click", () => navigate("/equipment"));
     return;
   }
-  const equipmentCount = Array.isArray(gymProfile.equipment) ? gymProfile.equipment.length : 0;
-  const equipmentSummary = document.createElement("div");
-  equipmentSummary.className = "banner banner-success";
-  equipmentSummary.textContent = equipmentCount
-    ? `Using your saved gym profile · ${equipmentCount} equipment items`
-    : "Using your saved gym profile · bodyweight exercises only";
-  card.insertBefore(equipmentSummary, durationField);
-
   buildButton.addEventListener("click", async () => {
     const selectedUnit = selectedWorkoutUnit(plan);
     if (!selectedUnit) {
@@ -1865,11 +1918,12 @@ async function renderWorkoutEquipmentPicker(plan, parent) {
         navigate("/profile", true);
         return;
       }
+      muscleButtons.forEach((button) => { button.disabled = false; });
+      buildButton.textContent = "Build today's workout";
+      if (!workoutGymCheckedIn) return showWorkoutCheckIn(feedback);
       feedback.className = "banner banner-error";
       feedback.textContent = error.message || "Could not build today's workout.";
       buildButton.disabled = false;
-      muscleButtons.forEach((button) => { button.disabled = false; });
-      buildButton.textContent = "Build today's workout";
       if (error?.status === 429 || error?.code === "DAILY_WORKOUT_LIMIT_REACHED") {
         feedback.textContent = "You've completed today's workout. Please come back tomorrow.";
         buildButton.disabled = true;
@@ -2361,7 +2415,7 @@ function renderWorkout(workout, plan) {
 
   $("workout-focus-label").textContent = `${workout.focus} · ${duration} min`;
   const activeExerciseCard = !workoutGymCheckedIn && !completedWorkout
-    ? `<section class="workout-next-card"><div class="workout-eyebrow">WORKOUT PREVIEW</div><h2>${escapeWorkoutText(active?.exercise?.exerciseName || workoutName)}</h2><p>Check in to your gym to activate this session. Until then, FACHS will not log sets, advance exercises, or count this workout as completed.</p><a class="btn btn-primary" href="/gym">Go to gym check-in</a></section>`
+    ? `<section class="workout-next-card"><div class="workout-eyebrow">WORKOUT PREVIEW</div><h2>${escapeWorkoutText(active?.exercise?.exerciseName || workout.focus)}</h2><div id="workout-preview-attendance" role="status">Checking attendance…</div></section>`
     : active
     ? (() => {
       const exercise = active.exercise;
@@ -2517,6 +2571,10 @@ function renderWorkout(workout, plan) {
         }
         await buildTodaysWorkout(request, plan);
       } catch (error) {
+        if (!workoutGymCheckedIn) {
+          renderWorkout(workout, plan);
+          return showWorkoutCheckIn($("workout-preview-attendance"));
+        }
         feedback.className = "banner banner-error";
         feedback.textContent = error.message || "Could not update the workout duration.";
         changeDurationButton.disabled = false;

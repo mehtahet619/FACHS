@@ -5,18 +5,26 @@ import '../theme/app_theme.dart';
 import 'equipment_scan_screen.dart';
 import '../widgets/bottle_shooting_game.dart';
 
+enum _Attendance { checking, missing, confirmed, unavailable }
+
 class WorkoutScreen extends StatefulWidget {
-  const WorkoutScreen({super.key});
+  final bool active;
+  final VoidCallback onCheckIn;
+  const WorkoutScreen({super.key, required this.active, required this.onCheckIn});
   @override
   State<WorkoutScreen> createState() => _WorkoutScreenState();
 }
 
 class _WorkoutScreenState extends State<WorkoutScreen> {
+  _Attendance _attendance = _Attendance.checking;
+  int _attendanceRequest = 0;
+  bool get _checkedIn => _attendance == _Attendance.confirmed;
   bool _loading = true;
   Map<String, dynamic>? _workout;
   Map<String, dynamic>? _plan;
   String _selectedStructure = "PPL";
   bool _generating = false;
+  List<String>? _pendingScan;
   bool _showBottleGame = false;
   bool _choosingNewPlan = false;
   String? _banner;
@@ -31,7 +39,50 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   @override
   void initState() {
     super.initState();
+    _checkAttendance();
     _load();
+  }
+
+  @override
+  void didUpdateWidget(WorkoutScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The tab lives in an IndexedStack, so returning from Gym reuses this state.
+    if (widget.active && !oldWidget.active) _checkAttendance();
+  }
+
+  Future<void> _checkAttendance() async {
+    final request = ++_attendanceRequest;
+    setState(() => _attendance = _Attendance.checking);
+    var result = _Attendance.unavailable;
+    try {
+      final status = await ApiClient.instance.get("/gym/today")
+          .timeout(const Duration(seconds: 15));
+      if (status is Map && status["checkedIn"] is bool) {
+        result = status["checkedIn"] == true
+            ? _Attendance.confirmed
+            : _Attendance.missing;
+      }
+    } catch (_) {
+      // The plan remains readable. An unverified check-in cannot unlock builds.
+    }
+    if (mounted && request == _attendanceRequest) {
+      setState(() => _attendance = result);
+    }
+  }
+
+  Widget _checkInPrompt() {
+    if (_attendance == _Attendance.checking) {
+      return InfoBanner.info("Checking attendance…");
+    }
+    if (_attendance == _Attendance.unavailable) {
+      return OutlineButton(label: "Retry check-in status", onPressed: _checkAttendance);
+    }
+    return Column(children: [
+      InfoBanner.info(_workout == null
+          ? "Check in before generating your workout."
+          : "Check in to resume this workout."),
+      OutlineButton(label: "Go to Gym check-in", onPressed: widget.onCheckIn),
+    ]);
   }
 
   Future<void> _load() async {
@@ -81,6 +132,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   }
 
   Future<void> _generate({List<String>? scannedEquipment}) async {
+    if (!_checkedIn || _generating || !widget.active) return;
     setState(() {
       _generating = true;
       _showBottleGame = true;
@@ -89,6 +141,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
       await ApiClient.instance.post("/workouts/generate", scannedEquipment == null
           ? {"equipmentMode": "FULL_GYM"}
           : {"equipmentMode": "SCANNED", "detectedEquipmentNames": scannedEquipment});
+      _pendingScan = null;
       capturePostHogEvent(
         'workout_generated',
         properties: {
@@ -98,6 +151,11 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
       );
       await _load();
     } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.status == 403) {
+        _checkAttendance();
+        return;
+      }
       setState(() {
         _banner = e.message;
         _bannerIsError = true;
@@ -153,7 +211,13 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     final names = await Navigator.of(context).push<List<String>>(MaterialPageRoute(
       builder: (_) => const EquipmentScanScreen(returnDetections: true),
     ));
-    if (names != null && mounted) await _generate(scannedEquipment: names);
+    if (names == null || !mounted) return;
+    if (!_checkedIn) {
+      // Keep the scan in this tab without generating or changing the gym profile.
+      setState(() => _pendingScan = names);
+      return;
+    }
+    await _generate(scannedEquipment: names);
   }
 
   Future<void> _completeWorkout() async {
@@ -220,7 +284,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(ex["name"], style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                                Text(ex["exerciseName"] ?? ex["name"] ?? "Exercise", style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                                 const SizedBox(height: 2),
                                 Text("${ex["primaryMuscle"]} · ${ex["targetSets"]} sets × ${ex["repRangeLow"]}-${ex["repRangeHigh"]} reps",
                                     style: const TextStyle(color: AppColors.muted, fontSize: 12)),
@@ -230,7 +294,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
                           ),
                           if (ex["requiresEquipment"] == true)
                             TextButton(
-                              onPressed: () => _swap(ex["workoutExerciseId"]),
+                              onPressed: _checkedIn ? () => _swap(ex["workoutExerciseId"]) : null,
                               child: const Text("No equipment?"),
                             )
                           else
@@ -241,7 +305,11 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
                 ],
               ),
             ),
-            if (_workout!["status"] != "completed") MintButton(label: "Mark workout complete", onPressed: _completeWorkout),
+            if (_workout!["status"] != "completed")
+              if (_checkedIn)
+                MintButton(label: "Mark workout complete", onPressed: _completeWorkout)
+              else
+                _checkInPrompt(),
           ],
         ],
       ),
@@ -317,8 +385,19 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
           OutlineButton(label: "Switch structure", onPressed: _switchAllowed ? () {
             setState(() => _choosingNewPlan = true);
           } : null),
-        ] else
-          MintButton(label: "Generate $_nextLabel with full gym", loading: _generating, onPressed: () => _generate()),
+        ] else ...[
+          if (!_checkedIn) ...[
+            _checkInPrompt(),
+            const SizedBox(height: 8),
+          ],
+          MintButton(
+            label: _pendingScan == null
+                ? "Generate $_nextLabel with full gym"
+                : "Generate $_nextLabel with scanned equipment",
+            loading: _generating,
+            onPressed: _checkedIn ? () => _generate(scannedEquipment: _pendingScan) : null,
+          ),
+        ],
       ],
     );
   }

@@ -9,34 +9,48 @@ const html = readFileSync(path.join(frontend, "index.html"), "utf8");
 const app = new Script(readFileSync(path.join(frontend, "app.js"), "utf8"));
 let dom: JSDOM;
 
-function openApp(route: string, checkedIn: boolean) {
+const session = {
+  id: "session", status: "pending", focus: "Push", durationMin: 45,
+  exercises: [{ workoutExerciseId: "press", exerciseName: "Bench press", targetSets: 3, repRangeLow: 8, repRangeHigh: 12 }],
+};
+
+function openApp(route: string, checkedIn: boolean, options: {
+  workout?: object;
+  plan?: object;
+  confirmed?: boolean;
+  expired?: boolean;
+  authenticated?: boolean;
+} = {}) {
   dom = new JSDOM(html, { url: "https://fachs.fit" + route, runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
   const today = new Intl.DateTimeFormat("en-CA").format(new Date());
   const get = vi.fn(async (url: string): Promise<unknown> => {
     switch (url) {
-      case "/auth/me": return { authenticated: true, user: { profileComplete: true } };
+      case "/auth/me": return { authenticated: options.authenticated ?? true, user: { profileComplete: true } };
       case "/gym/today": return { checkedIn, attendance: checkedIn ? { method: "manual", checkedInAt: new Date().toISOString() } : null };
       case "/gym/history": return [];
       case "/gym/selected": return { gym: null };
-      case "/workouts/plan": return {
+      case "/workouts/plan": return options.plan ?? {
         activePlan: { structureKey: "PPL", structureLabel: "Push Pull Legs" }, cycleStatus: "IN_PROGRESS",
         nextWorkout: { key: "push", label: "Push", muscles: ["chest"] },
       };
-      case "/workouts/today": throw Object.assign(new Error("No workout"), { status: 404 });
-      case "/equipment/gym-profile": return { gymTourCompleted: true, lastConfirmedDate: today, equipment: ["Bench"] };
+      case "/workouts/today":
+        if (options.workout) return options.workout;
+        throw Object.assign(new Error("No workout"), { status: 404 });
+      case "/equipment/gym-profile": return { gymTourCompleted: true, lastConfirmedDate: options.confirmed === false ? null : today, equipment: ["Bench"] };
       default: return {};
     }
   });
   const post = vi.fn(async (url: string) => {
     if (url === "/gym/checkin") checkedIn = true;
     if (url === "/workouts/generate") {
+      if (!options.expired) return { workout: session, exercises: session.exercises };
       checkedIn = false;
       throw Object.assign(new Error("Check in"), { status: 403, body: { code: "GYM_CHECKIN_REQUIRED" } });
     }
     return {};
   });
-  Object.assign(window, { Api: { get, post } });
+  Object.assign(window, { Api: { get, post, clearTokens: vi.fn() } });
   app.runInContext(dom.getInternalVMContext());
   return { get, post, document: window.document, location: window.location };
 }
@@ -44,47 +58,164 @@ function openApp(route: string, checkedIn: boolean) {
 describe("Workout attendance navigation", () => {
   afterEach(() => dom.window.close());
 
-  it.each(["/workout", "/workouts"])("redirects %s before loading any workout or saved equipment", async route => {
+  it.each(["/workout", "/workouts"])("shows %s with a disabled build action before check-in", async route => {
     const { document, location, get, post } = openApp(route, false);
-    await vi.waitFor(() => expect(document.getElementById("manual-btn")).toBeTruthy());
-    expect(location.pathname).toBe("/gym");
-    expect(document.querySelector(".nav-item.active")?.getAttribute("data-tab")).toBe("gym");
-    expect(document.getElementById("workout-duration-minutes")).toBeNull();
-    expect(get.mock.calls.flat()).not.toContain("/workouts/plan");
-    expect(get.mock.calls.flat()).not.toContain("/workouts/today");
-    expect(get.mock.calls.flat()).not.toContain("/equipment/gym-profile");
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    expect(location.pathname).toBe(route);
+    expect(document.querySelector(".nav-item.active")?.getAttribute("data-tab")).toBe("workout");
+    expect(document.querySelector(".workout-plan-card")?.textContent).toContain("Push Pull Legs");
+    expect(document.getElementById("workout-selected-targets")?.textContent).toContain("chest");
+    expect(document.getElementById("workout-scan-btn")).toBeTruthy();
+    expect(document.querySelector("#workout-duration-minutes:enabled")).toBeTruthy();
+    expect(document.querySelector(".equipment-picker-card")?.textContent).toContain("Saved gym profile");
+    expect(document.querySelector(".equipment-picker-card")?.textContent).toContain("Check in before generating");
+    expect(document.querySelector("#build-workout-btn:disabled")).toBeTruthy();
+    document.getElementById("build-workout-btn")!.click();
+    expect(get.mock.calls.flat()).not.toContain("/workouts/exercises-for-next");
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("requires check-in on a tab tap, then resumes through the same-gym choice and handles a later expired check-in", async () => {
-    const { document, location, post } = openApp("/friends", false);
-    await vi.waitFor(() => expect(document.querySelector("#screen-friends.active")).toBeTruthy());
+  it("keeps personal workout details behind account login", async () => {
+    const { document, location, get } = openApp("/workout", false, { authenticated: false });
+    await vi.waitFor(() => expect(location.pathname).toBe("/login"));
+    expect(get.mock.calls.flat()).not.toContain("/workouts/plan");
+    expect(document.querySelector(".workout-plan-card")).toBeNull();
+  });
+
+  it("opens Workout from Gym, preserves choices through check-in and builds only on request", async () => {
+    const choices = [
+      { key: "chest", label: "Chest", muscles: ["chest"] },
+      { key: "back", label: "Back", muscles: ["back"] },
+    ];
+    const { document, location, post } = openApp("/gym", false, { plan: {
+      activePlan: { structureKey: "INDIVIDUAL", structureLabel: "Individual" }, cycleStatus: "IN_PROGRESS",
+      cycleId: "cycle", currentIndex: 0, nextWorkout: choices[0], remainingWorkouts: choices,
+    } });
+    await vi.waitFor(() => expect(document.getElementById("manual-btn")).toBeTruthy());
     document.querySelector<HTMLButtonElement>('[data-tab="workout"]')!.click();
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    expect(location.pathname).toBe("/workout");
+    expect(document.querySelector(".gym-choice-yes")).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-unit-key="back"]')!.click();
+    const input = document.querySelector<HTMLInputElement>("#workout-duration-minutes")!;
+    input.value = "45";
+    input.dispatchEvent(new dom.window.Event("input"));
+    expect(post).not.toHaveBeenCalled();
+    document.getElementById("workout-check-in-action")!.click();
     await vi.waitFor(() => expect(document.getElementById("manual-btn")).toBeTruthy());
     expect(location.pathname).toBe("/gym");
-    expect(document.querySelector(".gym-choice-yes")).toBeNull();
     document.getElementById("manual-btn")!.click();
     await vi.waitFor(() => expect(document.querySelector(".gym-choice-yes")).toBeTruthy());
     document.querySelector<HTMLButtonElement>(".gym-choice-yes")!.click();
-    await vi.waitFor(() => expect(document.querySelector(".equipment-picker-card button:enabled")).toBeTruthy());
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
     expect(location.pathname).toBe("/workout");
+    expect(document.querySelector<HTMLInputElement>("#workout-duration-minutes")!.value).toBe("45");
+    expect(document.getElementById("workout-selected-focus")?.textContent).toBe("Back");
     expect(post.mock.calls.flat()).not.toContain("/workouts/generate");
-    (document.getElementById("workout-duration-minutes") as HTMLInputElement).value = "45";
-    document.querySelector<HTMLButtonElement>(".equipment-picker-card button")!.click();
-    await vi.waitFor(() => expect(location.pathname).toBe("/gym"));
-    expect(post.mock.calls.flat()).toContain("/workouts/generate");
-    expect(document.querySelector(".equipment-picker-card")).toBeNull();
+    document.getElementById("build-workout-btn")!.click();
+    await vi.waitFor(() => expect(document.getElementById("log-workout-set")).toBeTruthy());
+    expect(post).toHaveBeenCalledWith("/workouts/generate", {
+      focus: "Back", durationMinutes: 45, equipmentMode: "USER_EQUIPMENT",
+    }, expect.anything());
   });
 
-  it("keeps generation unavailable when attendance cannot be verified and lets the member retry", async () => {
-    const { document, get } = openApp("/friends", true);
+  it("keeps the check-in prompt ahead of equipment confirmation", async () => {
+    const { document, post } = openApp("/workout", false, { confirmed: false });
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    expect(document.querySelector(".equipment-picker-card")?.textContent).not.toContain("Go to Gym Scan");
+    expect(document.querySelector("#build-workout-btn:disabled")).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("still asks for equipment confirmation after check-in if today's gym is unconfirmed", async () => {
+    const { document, post } = openApp("/workout", true, { confirmed: false });
+    await vi.waitFor(() => expect(document.getElementById("build-workout-btn")?.textContent).toBe("Go to Gym Scan"));
+    expect(document.getElementById("workout-check-in-action")).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("returns to Workout after a successful QR check-in without auto-generating", async () => {
+    const { document, location, post } = openApp("/workout", false);
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    document.getElementById("workout-check-in-action")!.click();
+    await vi.waitFor(() => expect(document.getElementById("scan-btn")).toBeTruthy());
+    // Simulate the scanner's successful detection callback without using a camera.
+    const confirmed = new Script("confirmQrCheckin()").runInContext(dom.getInternalVMContext());
+    await vi.waitFor(() => expect(document.querySelector(".gym-choice-yes")).toBeTruthy());
+    expect(post).toHaveBeenCalledWith("/gym/checkin", { method: "qr" });
+    document.querySelector<HTMLButtonElement>(".gym-choice-yes")!.click();
+    await confirmed;
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
+    expect(location.pathname).toBe("/workout");
+    expect(post.mock.calls.flat()).not.toContain("/workouts/generate");
+  });
+
+  it("retains a completed day's lock before check-in", async () => {
+    const { document, location, post } = openApp("/workout", false, { plan: { dailyWorkoutLocked: true } });
+    await vi.waitFor(() => expect(document.querySelector(".workout-day-complete-card")).toBeTruthy());
+    expect(location.pathname).toBe("/workout");
+    expect(document.querySelector("#workout-check-in-action, #build-workout-btn")).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("keeps the plan and disables generation if attendance expires while building", async () => {
+    const { document, location, post } = openApp("/workout", true, { expired: true });
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
+    document.querySelector<HTMLInputElement>("#workout-duration-minutes")!.value = "45";
+    document.getElementById("build-workout-btn")!.click();
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    expect(location.pathname).toBe("/workout");
+    expect(document.querySelector(".workout-plan-card")).toBeTruthy();
+    expect(document.querySelector("#build-workout-btn:disabled")).toBeTruthy();
+    document.getElementById("build-workout-btn")!.click();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows existing exercises without starting a timer or granting session actions", async () => {
+    const { document, location, post } = openApp("/workout", false, { workout: session });
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    expect(location.pathname).toBe("/workout");
+    expect(document.querySelector(".workout-exercise-list")?.textContent).toContain("Bench press");
+    expect(document.querySelector("#workout-countdown, #log-workout-set, #complete-workout-btn, #change-workout-duration")).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("does not allow a legacy rebuild before check-in", async () => {
+    const { document, post } = openApp("/workout", false, {
+      workout: { ...session, needsRegeneration: true, canRegenerate: true },
+    });
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    expect(document.querySelector("#refresh-plan-workout:disabled")).toBeTruthy();
+    document.getElementById("refresh-plan-workout")!.click();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("keeps previously generated exercises visible when a duration change requires a new check-in", async () => {
+    const { document, location } = openApp("/workout", true, { workout: session, expired: true });
+    await vi.waitFor(() => expect(document.getElementById("change-workout-duration")).toBeTruthy());
+    document.querySelector<HTMLInputElement>("#active-workout-duration")!.value = "30";
+    document.getElementById("change-workout-duration")!.click();
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    expect(location.pathname).toBe("/workout");
+    expect(document.querySelector(".workout-exercise-list")?.textContent).toContain("Bench press");
+    expect(document.querySelector("#change-workout-duration, #complete-workout-btn")).toBeNull();
+  });
+
+  it("shows the plan while attendance is pending and offers a retry on failure", async () => {
+    const { document, location, get, post } = openApp("/friends", true);
     await vi.waitFor(() => expect(document.querySelector("#screen-friends.active")).toBeTruthy());
-    get.mockRejectedValueOnce(new Error("Offline"));
+    let rejectCheck!: (reason: Error) => void;
+    get.mockReturnValueOnce(new Promise((_, reject) => { rejectCheck = reject; }));
     document.querySelector<HTMLButtonElement>('[data-tab="workout"]')!.click();
-    await vi.waitFor(() => expect(document.getElementById("retry-workout-load")).toBeTruthy());
-    expect(document.querySelector(".equipment-picker-card")).toBeNull();
-    document.getElementById("retry-workout-load")!.click();
-    await vi.waitFor(() => expect(document.querySelector(".equipment-picker-card button:enabled")).toBeTruthy());
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:disabled")).toBeTruthy());
+    expect(document.querySelector(".workout-plan-card")).toBeTruthy();
+    expect(location.pathname).toBe("/workout");
+    rejectCheck(new Error("Offline"));
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")?.textContent).toContain("Retry"));
+    expect(document.querySelector("#build-workout-btn:disabled")).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+    document.getElementById("workout-check-in-action")!.click();
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
   });
 
   it("ignores a delayed check after the member switches to a different tab", async () => {

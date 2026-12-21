@@ -1707,6 +1707,14 @@ body.gym-choice-open { overflow: hidden; }
   color: var(--fitos-green-dark);
 }
 #screen-workout #workout-scan-area { margin-bottom: 12px; }
+#screen-workout #workout-check-in-action { margin-top: 8px; }
+#screen-workout #build-workout-btn:disabled,
+#screen-workout #refresh-plan-workout:disabled {
+  background: var(--fitos-border);
+  color: var(--fitos-muted);
+  opacity: 1;
+  transform: none;
+}
 #screen-workout #workout-content > * { margin-bottom: 12px; }
 #screen-workout .workout-session-card,
 #screen-workout .workout-session,
