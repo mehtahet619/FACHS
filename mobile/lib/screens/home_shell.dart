@@ -18,36 +18,22 @@ class _HomeShellState extends State<HomeShell> {
   static const _workoutTab = 1;
   static const _gymTab = 3;
   int _index = 0;
-  int _tabRequest = 0;
   bool _openedWorkout = false;
 
   List<Widget> get _screens => [
     const TodayScreen(),
-    if (_openedWorkout) const WorkoutScreen() else const SizedBox.shrink(),
+    if (_openedWorkout)
+      WorkoutScreen(
+        active: _index == _workoutTab,
+        onCheckIn: () => _selectTab(_gymTab),
+      )
+    else
+      const SizedBox.shrink(),
     const DietScreen(),
     const GymScreen(),
   ];
 
-  Future<void> _selectTab(int tab) async {
-    final request = ++_tabRequest;
-    if (tab == _workoutTab) {
-      try {
-        final status = await ApiClient.instance.get("/gym/today");
-        if (!mounted || request != _tabRequest) return;
-        if (status is! Map || status["checkedIn"] != true) {
-          tab = _gymTab;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text("Check in to build today's workout.")),
-          );
-        }
-      } catch (_) {
-        if (!mounted || request != _tabRequest) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Couldn't verify today's attendance. Try again.")),
-        );
-        return;
-      }
-    }
+  void _selectTab(int tab) {
     setState(() {
       _index = tab;
       if (tab == _workoutTab) _openedWorkout = true;
