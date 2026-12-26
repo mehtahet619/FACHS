@@ -11,12 +11,25 @@ async function startEquipmentScan(containerId, onResult) {
       <button class="btn btn-outline" id="eq-scan-cancel">Cancel</button>
     </div>
   `;
-  const video = $("eq-scan-video");
+  const video = area.querySelector("video");
+  const cancel = area.querySelector("#eq-scan-cancel");
+  const capture = area.querySelector("#eq-scan-capture");
+  const scanIsCurrent = () => video.isConnected && area.contains(video);
   let stream;
+  capture.disabled = true;
+  cancel.addEventListener("click", () => {
+    cleanup();
+    if (containerId === "workout-scan-area") renderWorkoutScanButton();
+    else area.replaceChildren();
+  });
+
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    if (!scanIsCurrent()) return cleanup();
     video.srcObject = stream;
+    capture.disabled = false;
   } catch (e) {
+    if (!scanIsCurrent()) return;
     area.innerHTML = `<div class="banner banner-error">Camera permission denied.</div>`;
     return;
   }
@@ -25,12 +38,7 @@ async function startEquipmentScan(containerId, onResult) {
     if (stream) stream.getTracks().forEach((t) => t.stop());
   }
 
-  $("eq-scan-cancel").addEventListener("click", () => {
-    cleanup();
-    area.innerHTML = "";
-  });
-
-  $("eq-scan-capture").addEventListener("click", async () => {
+  capture.addEventListener("click", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
@@ -39,10 +47,13 @@ async function startEquipmentScan(containerId, onResult) {
     const base64 = dataUrl.split(",")[1];
     cleanup();
     area.innerHTML = `<div class="empty-state"><span class="spinner"></span> Detecting equipment…</div>`;
+    const loading = area.firstElementChild;
     try {
       const result = await Api.post("/equipment/detect", { imageBase64: base64 });
+      if (!loading.isConnected) return;
       renderScanResult(area, result, onResult);
     } catch (e) {
+      if (!loading.isConnected) return;
       area.innerHTML = `<div class="banner banner-error">${e.message}</div>`;
     }
   });
@@ -202,7 +213,8 @@ function navigate(path, replace = false) {
   void routeCurrent();
 }
 function clearProtectedContent() {
-  ["today-content", "workout-content", "diet-content", "gym-content", "gym-scan-content", "friends-content"].forEach((id) => { const el = $(id); if (el) el.replaceChildren(); });
+  clearWorkoutSession();
+  ["today-content", "diet-content", "gym-content", "gym-scan-content", "friends-content"].forEach((id) => { const el = $(id); if (el) el.replaceChildren(); });
   $("main-app").hidden = true; $("main-app").style.display = "none";
   $("bottom-nav").hidden = true; $("bottom-nav").style.display = "none";
 }
@@ -423,6 +435,7 @@ function banner(el, type, msg) {
   el.innerHTML = msg ? `<div class="banner banner-${type}">${msg}</div>` : "";
 }
 function showScreen(id) {
+  if (id !== "screen-workout" && $("screen-workout").classList.contains("active")) resetWorkoutView();
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
   const screen = $(id);
   if (!screen) return;
@@ -1392,7 +1405,8 @@ function showWorkoutCheckIn(feedback, unavailable = false) {
 // A trip to Gym or a retry should keep the duration for this plan step.
 function keepWorkoutDuration(input, plan) {
   const key = [AuthState.generation, getLocalDateKey(), plan?.cycleId, plan?.currentIndex, input.id].join(":");
-  if (workoutDurationDraft?.key === key) input.value = workoutDurationDraft.value;
+  if (input.value) workoutDurationDraft = { key, value: input.value };
+  else if (workoutDurationDraft?.key === key) input.value = workoutDurationDraft.value;
   input.addEventListener("input", () => { workoutDurationDraft = { key, value: input.value }; });
 }
 
@@ -1410,14 +1424,93 @@ async function allowWorkoutBuild(attendance, button, feedback) {
   return true;
 }
 
-async function loadWorkout({ justFinished = false } = {}) {
-  const generation = ++workoutLoadGeneration;
+// Keep only a read-only preview of this tab's last active session. A fresh
+// attendance check and session response are required before logging or editing.
+let workoutPreview = null;
+let workoutProfile = null;
+
+function clearWorkoutSession() {
+  resetWorkoutView();
+  workoutPreview = null;
+  workoutDurationDraft = null;
+}
+
+window.addEventListener("fitos:authenticated", clearWorkoutSession);
+
+function resetWorkoutView() {
+  ++workoutLoadGeneration;
   workoutGymCheckedIn = false;
+  workoutProfile = null;
   startWorkoutCountdown(null);
-  const el = $("workout-content");
+  if (goalCardioInterval) clearInterval(goalCardioInterval);
+  goalCardioInterval = null;
+  $("workout-content").replaceChildren();
   $("workout-focus-label").textContent = "";
-  $("workout-scan-area").replaceChildren();
-  el.innerHTML = `<div class="empty-state" role="status">Loading workout…</div>`;
+  const scanArea = $("workout-scan-area");
+  scanArea.querySelector("video")?.srcObject?.getTracks().forEach(track => track.stop());
+  scanArea.replaceChildren();
+}
+
+function mountWorkoutPlanner() {
+  $("workout-content").replaceChildren($("workout-planner").content.cloneNode(true));
+  $("workout-focus-label").textContent = "Your training plan";
+}
+
+function showWorkoutLoadError(error) {
+  const notice = document.createElement("div");
+  notice.id = "workout-load-error";
+  notice.className = "banner banner-error";
+  notice.setAttribute("role", "alert");
+  notice.textContent = error?.message || "Couldn't load your workout.";
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "btn btn-outline";
+  retry.id = "retry-workout-load";
+  retry.textContent = "Try again";
+  retry.addEventListener("click", () => {
+    const duration = $("workout-duration-minutes")?.value;
+    void loadWorkout({ duration });
+  });
+  notice.append(retry);
+  $("workout-content").prepend(notice);
+  $("workout-order-preview")?.remove();
+  const feedback = $("build-workout-feedback") || $("workout-preview-attendance");
+  if (feedback) feedback.textContent = "Refresh your workout to continue.";
+  const region = $("workout-plan-region");
+  if (region?.getAttribute("aria-busy") === "true") region.remove();
+}
+
+function showWorkoutEquipment(gymProfile) {
+  const summary = $("workout-equipment-summary");
+  if (!summary) return;
+  if (!gymProfile?.gymTourCompleted) {
+    summary.remove();
+    return;
+  }
+  const count = Array.isArray(gymProfile.equipment) ? gymProfile.equipment.length : 0;
+  summary.textContent = count
+    ? `Saved gym profile · ${count} equipment ${count === 1 ? "item" : "items"}`
+    : "Saved gym profile · bodyweight exercises only";
+}
+
+async function loadWorkout({ justFinished = false, duration = "" } = {}) {
+  if (AuthState.status !== "AUTHENTICATED" || !$("screen-workout").classList.contains("active")) return;
+  resetWorkoutView();
+  const generation = workoutLoadGeneration;
+  const el = $("workout-content");
+  renderWorkoutScanButton();
+  if (justFinished || workoutPreview?.account !== AuthState.generation || workoutPreview?.date !== getLocalDateKey()) {
+    workoutPreview = null;
+  }
+  if (workoutPreview) {
+    renderWorkout(workoutPreview.workout, workoutPreview.plan);
+    $("workout-preview-attendance").textContent = "Updating your session…";
+    el.querySelector(".workout-exercise-list").setAttribute("inert", "");
+  } else {
+    mountWorkoutPlanner();
+    $("workout-duration-minutes").value = duration;
+  }
+
   try {
     const attendance = Api.get("/gym/today")
       .then(status => typeof status?.checkedIn === "boolean" ? status.checkedIn : null)
@@ -1426,45 +1519,67 @@ async function loadWorkout({ justFinished = false } = {}) {
         if (currentWorkoutView(generation)) workoutGymCheckedIn = checkedIn === true;
         return checkedIn;
       });
-    const [plan, loadedProfile] = await Promise.all([
-      Api.get("/workouts/plan"),
-      Api.get("/user/profile").catch(() => null),
-    ]);
+    const planRequest = Api.get("/workouts/plan");
+    const equipment = Api.get("/equipment/gym-profile")
+      .then(profile => ({ profile }), error => ({ error }))
+      .then(result => {
+        if (currentWorkoutView(generation)) showWorkoutEquipment(result.profile);
+        return result;
+      });
+    // Profile data only affects the optional cardio card. Never repaint the
+    // exercise form or restart its timer when a slow profile request finishes.
+    void Api.get("/user/profile").then(profile => {
+      if (!currentWorkoutView(generation)) return;
+      workoutProfile = profile;
+      renderWorkoutCardio();
+    }).catch(() => { /* The session remains usable without guidance. */ });
+
+    const plan = await planRequest;
     if (!currentWorkoutView(generation)) return;
-    if (loadedProfile) profileSnapshot = { ...loadedProfile };
-    // Loading the plan first reconciles unfinished workouts from previous days.
-    let workout;
-    try {
-      workout = await Api.get("/workouts/today");
-    } catch (error) {
-      if (error?.status !== 404) throw error;
-      workout = null;
-    }
-    if (!currentWorkoutView(generation)) return;
-    renderWorkoutScanButton();
-    if (plan?.dailyWorkoutLocked === true || !workout) {
-      await renderGenerateWorkoutPrompt(plan, attendance);
-    } else if (workout.needsRegeneration && workout.canRegenerate) {
-      await renderLegacyWorkoutRefresh(workout, plan, attendance);
+    let workout = null;
+    if (plan?.dailyWorkoutLocked || plan?.machineState === "NO_PLAN") {
+      workoutPreview = null;
+      renderWorkoutPlanState(plan);
     } else {
-      renderWorkout(workout, plan);
-      if (!workoutGymCheckedIn && workout.status !== "completed") {
-        const checkedIn = await attendance;
-        if (!currentWorkoutView(generation)) return;
-        if (workoutGymCheckedIn) renderWorkout(workout, plan);
-        else showWorkoutCheckIn($("workout-preview-attendance"), checkedIn == null);
+      const canPlan = plan?.activePlan && plan.nextWorkout && plan.cycleStatus === "IN_PROGRESS";
+      if (canPlan && !workoutPreview) populateWorkoutPlan(plan);
+      // This request must follow /plan, which reconciles yesterday's workout.
+      workout = await Api.get("/workouts/today").catch(error => {
+        if (error?.status === 404) return null;
+        throw error;
+      });
+      if (!currentWorkoutView(generation)) return;
+      const typedDuration = $("workout-duration-minutes")?.value || "";
+      if (!workout) {
+        workoutPreview = null;
+        if (!canPlan) {
+          renderWorkoutPlanState(plan);
+        } else {
+          if (!$("workout-plan-region")) {
+            mountWorkoutPlanner();
+            populateWorkoutPlan(plan);
+          }
+          $("workout-order-preview").remove();
+          await enableWorkoutBuilder(plan, attendance, equipment);
+        }
+      } else if (workout.needsRegeneration && workout.canRegenerate) {
+        workoutPreview = null;
+        await renderLegacyWorkoutRefresh(workout, plan, attendance, typedDuration);
+      } else {
+        renderWorkout(workout, plan, typedDuration);
+        if (!workoutGymCheckedIn && workout.status !== "completed") {
+          const checkedIn = await attendance;
+          if (!currentWorkoutView(generation)) return;
+          if (checkedIn) renderWorkout(workout, plan, typedDuration);
+          else showWorkoutCheckIn($("workout-preview-attendance"), checkedIn == null);
+        }
       }
     }
     if (currentWorkoutView(generation) && (justFinished || plan?.dailyWorkoutLocked || workout?.status === "completed")) {
-      // The food tracker handles opt-in and location independently of saving the workout.
       window.dispatchEvent(new CustomEvent("fachs:workout-completed", { detail: { justFinished } }));
     }
   } catch (error) {
-    if (!currentWorkoutView(generation)) return;
-    const message = error.message || "Couldn't load your workout. Please try again.";
-    el.innerHTML = `<div class="empty-state" role="alert">${escapeWorkoutText(message)}</div>
-      <button type="button" class="btn btn-outline" id="retry-workout-load">Try again</button>`;
-    $("retry-workout-load").addEventListener("click", loadWorkout);
+    if (currentWorkoutView(generation)) showWorkoutLoadError(error);
   }
 }
 
@@ -1511,7 +1626,7 @@ function showWorkoutDurationError(input, feedback) {
   input.focus();
 }
 
-async function renderLegacyWorkoutRefresh(workout, plan, attendance) {
+async function renderLegacyWorkoutRefresh(workout, plan, attendance, duration) {
   const el = $("workout-content");
   const focus = plan?.nextWorkout?.label || workout.focus || "today's plan";
   const muscles = plan?.nextWorkout?.muscles?.length
@@ -1533,6 +1648,7 @@ async function renderLegacyWorkoutRefresh(workout, plan, attendance) {
   `;
   const button = $("refresh-plan-workout");
   const durationInput = $("refresh-workout-duration");
+  durationInput.value = duration;
   keepWorkoutDuration(durationInput, plan);
   const feedback = $("refresh-plan-workout-feedback");
   if (!await allowWorkoutBuild(attendance, button, feedback)) return;
@@ -1564,6 +1680,7 @@ async function renderLegacyWorkoutRefresh(workout, plan, attendance) {
 
 function renderWorkoutScanButton() {
   const scanArea = $("workout-scan-area");
+  const generation = workoutLoadGeneration;
   scanArea.innerHTML = `<button class="btn btn-outline" id="workout-scan-btn" style="margin-bottom:14px;">Scan my equipment</button>`;
   $("workout-scan-btn").addEventListener("click", () => {
     scanArea.innerHTML = "";
@@ -1571,14 +1688,16 @@ function renderWorkoutScanButton() {
       scanArea.innerHTML = `<div class="empty-state"><span class="spinner"></span> Adding detected equipment to today's choices…</div>`;
       try {
         const existing = await Api.get("/equipment/user/equipment");
+        if (!currentWorkoutView(generation)) return;
         const equipmentNames = Array.from(new Set([
           ...(Array.isArray(existing) ? existing.map((item) => item.name) : []),
           ...detectedNames,
         ].filter((name) => name && name !== "No Equipment")));
         await Api.post("/equipment/user/equipment", { equipmentNames });
-        await loadWorkout();
+        if (currentWorkoutView(generation)) await loadWorkout({ duration: $("workout-duration-minutes")?.value });
       } catch (e) {
-        scanArea.innerHTML = `<div class="banner banner-error">${e.message}</div>`;
+        if (!currentWorkoutView(generation)) return;
+        scanArea.innerHTML = `<div class="banner banner-error">${escapeWorkoutText(e.message)}</div>`;
       }
     });
   });
@@ -1660,7 +1779,7 @@ function renderCircularProgress(plan) {
         </svg>
         <div class="circular-progress-text">
           <div class="circular-progress-done">${completed}/${total}</div>
-          <div class="circular-progress-label">${isComplete ? "Cycle Complete" : currentLabel}</div>
+          <div class="circular-progress-label">${isComplete ? "Cycle Complete" : escapeWorkoutText(currentLabel)}</div>
         </div>
       </div>
       <div class="circular-progress-legend">
@@ -1738,14 +1857,14 @@ function renderActivePlanCard(plan) {
   if (cycleDone) {
     actionButtons = `
       <div class="btn-row">
-        <button class="btn btn-primary" id="start-new-cycle-btn"> Start next ${plan.activePlan.structureLabel} cycle</button>
+        <button class="btn btn-primary" id="start-new-cycle-btn"> Start next ${escapeWorkoutText(plan.activePlan.structureLabel)} cycle</button>
         <button class="btn btn-outline" id="switch-plan-btn"> Switch to a different structure</button>
       </div>
     `;
   }
 
   const completedList = plan.completedUnits?.length
-    ? `<div class="card-sub">Completed: ${plan.completedUnits.map((u) => u.label).join(" · ")}</div>`
+    ? `<div class="card-sub">Completed: ${escapeWorkoutText(plan.completedUnits.map((u) => u.label).join(" · "))}</div>`
     : "";
   const muscleOptions = individualWorkoutOptions(plan);
   const canChooseMuscle = muscleOptions.length > 0;
@@ -1756,7 +1875,7 @@ function renderActivePlanCard(plan) {
          ${muscleOptions.map((unit) => `<button type="button" class="chip ${unit.key === chosenUnit?.key ? "active" : ""}" data-unit-key="${escapeWorkoutText(unit.key)}" aria-pressed="${unit.key === chosenUnit?.key}">${escapeWorkoutText(unit.label)}</button>`).join("")}
        </div><div class="card-sub" style="margin-top:8px;">Tap any remaining muscle. Completed muscles stay locked until the cycle ends.</div>`
     : plan.remainingWorkouts?.length
-      ? `<div class="card-sub">Remaining workouts: ${plan.remainingWorkouts.map((u) => u.label).join(" · ")}</div>`
+      ? `<div class="card-sub">Remaining workouts: ${escapeWorkoutText(plan.remainingWorkouts.map((u) => u.label).join(" · "))}</div>`
       : `<div class="card-sub">Remaining workouts: none</div>`;
   const nextLine = nextWod
     ? `<div class="workout-next-plan-title">${canChooseMuscle && !plan.dailyWorkoutLocked ? "Selected workout" : "Next workout"}: <strong id="workout-selected-focus">${escapeWorkoutText(chosenUnit?.label || "Not selected")}</strong></div>
@@ -1766,9 +1885,9 @@ function renderActivePlanCard(plan) {
 
   return `
     <section class="card workout-plan-card">
-      <div class="card-label">Active Plan: ${plan.activePlan?.structureLabel || plan.activePlan}${lockBadge}</div>
+      <div class="card-label">Active Plan: ${escapeWorkoutText(plan.activePlan?.structureLabel || plan.activePlan)}${lockBadge}</div>
       <div class="card-sub workout-cycle-line">
-        Cycle <code style="font-size:11px;">${plan.cycleId}</code> · ${cycleLabel}
+        ${plan.cycleId ? `Cycle <code style="font-size:11px;">${escapeWorkoutText(plan.cycleId)}</code> · ` : ""}${cycleLabel}
       </div>
       ${renderCircularProgress(plan)}
       ${completedList}
@@ -1778,17 +1897,26 @@ function renderActivePlanCard(plan) {
       ${nextLine}
       <div class="card-sub workout-plan-lock-line">Plan switching: ${plan.planSwitchAllowed ? "UNLOCKED" : "LOCKED"}</div>
       ${plan.recentlyTrainedMuscles?.length
-        ? `<div class="card-sub workout-recent-line">Recently trained (last 48h): ${plan.recentlyTrainedMuscles.map((m) => m.muscle).join(", ")}</div>`
+        ? `<div class="card-sub workout-recent-line">Recently trained (last 48h): ${escapeWorkoutText(plan.recentlyTrainedMuscles.map((m) => m.muscle).join(", "))}</div>`
         : ""}
       ${plan.decision?.warning
-        ? `<div class="banner banner-info" style="margin-top:10px;"> ${plan.decision.warning}</div>`
+        ? `<div class="banner banner-info" style="margin-top:10px;"> ${escapeWorkoutText(plan.decision.warning)}</div>`
         : ""}
       <div style="margin-top:14px;">${actionButtons}</div>
     </section>
   `;
 }
 
-async function renderGenerateWorkoutPrompt(plan, attendance) {
+function populateWorkoutPlan(plan) {
+  const region = $("workout-plan-region");
+  region.innerHTML = renderActivePlanCard(plan);
+  region.removeAttribute("aria-busy");
+  $("workout-focus-label").textContent = plan.activePlan.structureLabel || plan.activePlan;
+  keepWorkoutDuration($("workout-duration-minutes"), plan);
+  wirePlanActions(plan);
+}
+
+function renderWorkoutPlanState(plan) {
   const labelText = plan?.activePlan
     ? `${plan.activePlan.structureLabel || plan.activePlan} · ${plan.cycleStatus}`
     : "Choose a workout structure";
@@ -1815,71 +1943,23 @@ async function renderGenerateWorkoutPrompt(plan, attendance) {
 
   el.innerHTML = renderActivePlanCard(plan);
   wirePlanActions(plan);
-
-  if (plan.nextWorkout && plan.cycleStatus === "IN_PROGRESS") {
-    await renderWorkoutEquipmentPicker(plan, el, attendance);
-  }
 }
 
-async function renderWorkoutEquipmentPicker(plan, parent, attendance) {
-  const card = document.createElement("section");
-  card.className = "card equipment-picker-card";
-  const heading = document.createElement("div");
-  heading.className = "card-label";
-  heading.textContent = "Today's workout";
-  const description = document.createElement("p");
-  description.className = "card-sub";
-  description.textContent = "Your workout uses your saved equipment. You can update it in the Scan tab.";
-  const durationField = document.createElement("div");
-  durationField.className = "field";
-  const durationLabel = document.createElement("label");
-  durationLabel.htmlFor = "workout-duration-minutes";
-  durationLabel.textContent = "How long can you train today? (minutes)";
-  const durationInput = document.createElement("input");
-  durationInput.id = "workout-duration-minutes";
-  keepWorkoutDuration(durationInput, plan);
-  durationInput.type = "number";
-  durationInput.min = "15";
-  durationInput.max = "180";
-  durationInput.step = "1";
-  durationInput.placeholder = "Choose today's duration";
-  durationInput.required = true;
-  durationField.append(durationLabel, durationInput);
-  const feedback = document.createElement("div");
-  feedback.id = "build-workout-feedback";
-  feedback.setAttribute("aria-live", "polite");
-  const buildButton = document.createElement("button");
-  buildButton.id = "build-workout-btn";
-  buildButton.setAttribute("aria-describedby", feedback.id);
-  buildButton.type = "button";
-  buildButton.className = "btn btn-primary";
-  buildButton.textContent = "Build today's workout";
-  buildButton.disabled = true;
-  card.append(heading, description, durationField, feedback, buildButton);
-  const muscleButtons = [...parent.querySelectorAll("#workout-muscle-choices button[data-unit-key]")];
-  parent.appendChild(card);
-
+async function enableWorkoutBuilder(plan, attendance, equipment) {
+  const generation = workoutLoadGeneration;
+  const buildButton = $("build-workout-btn");
+  const durationInput = $("workout-duration-minutes");
+  const feedback = $("build-workout-feedback");
+  const muscleButtons = [...$("workout-content").querySelectorAll("#workout-muscle-choices button[data-unit-key]")];
   const canBuild = allowWorkoutBuild(attendance, buildButton, feedback);
-  let gymProfile;
-  try {
-    gymProfile = await Api.get("/equipment/gym-profile");
-  } catch (error) {
-    if (!await canBuild) return;
-    feedback.className = "banner banner-error";
-    feedback.textContent = error.message || "Could not load your saved gym profile.";
-    buildButton.disabled = true;
+  const { profile: gymProfile, error } = await equipment;
+  if (!currentWorkoutView(generation) || !buildButton.isConnected) return;
+  showWorkoutEquipment(gymProfile);
+  if (!await canBuild || !currentWorkoutView(generation) || !buildButton.isConnected) return;
+  if (error) {
+    showWorkoutLoadError(error);
     return;
   }
-  if (gymProfile?.gymTourCompleted) {
-    const count = Array.isArray(gymProfile.equipment) ? gymProfile.equipment.length : 0;
-    const summary = document.createElement("div");
-    summary.className = "banner banner-info";
-    summary.textContent = count
-      ? `Saved gym profile · ${count} equipment ${count === 1 ? "item" : "items"}`
-      : "Saved gym profile · bodyweight exercises only";
-    card.insertBefore(summary, durationField);
-  }
-  if (!await canBuild || !card.isConnected) return;
   buildButton.disabled = false;
   if (!gymProfile?.gymTourCompleted || gymProfile.lastConfirmedDate !== getLocalDateKey()) {
     feedback.className = "banner banner-info";
@@ -1958,16 +2038,16 @@ function wirePlanSelection() {
   const btn = $("select-plan-btn");
   if (!btn) return;
   btn.addEventListener("click", async () => {
-    const el = $("workout-content");
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner"></span> Starting plan…`;
     try {
       const body = { structureKey: selectedPlan };
       if (selectedPlan === "BRO") body.customUnits = collectBroCustomUnits();
       await Api.post("/workouts/plan", body);
-      await loadWorkout();
+      if (btn.isConnected) await loadWorkout();
     } catch (error) {
-      el.innerHTML = `<div class="banner banner-error">${error.message}</div>` + el.innerHTML;
+      if (!btn.isConnected) return;
+      showWorkoutNotice(error.message, "error");
       btn.disabled = false;
       btn.textContent = "Start this plan";
     }
@@ -1983,9 +2063,10 @@ function wirePlanActions(plan) {
       restartBtn.innerHTML = `<span class="spinner"></span> Starting cycle…`;
       try {
         await Api.post("/workouts/plan/start-cycle", {});
-        await loadWorkout();
+        if (restartBtn.isConnected) await loadWorkout();
       } catch (e) {
-        $("workout-content").innerHTML = `<div class="banner banner-error">${e.message}</div>` + $("workout-content").innerHTML;
+        if (!restartBtn.isConnected) return;
+        showWorkoutNotice(e.message, "error");
         restartBtn.disabled = false;
         restartBtn.textContent = ` Start next ${plan.activePlan.structureLabel} cycle`;
       }
@@ -2218,7 +2299,7 @@ let workoutCountdownInterval = null;
 const workoutCountdownDeadlines = new Map();
 const workoutCountdownPromptsShown = new Set();
 
-function getGoalAwareCardioMinutes(profile = profileSnapshot || {}) {
+function getGoalAwareCardioMinutes(profile = workoutProfile || {}) {
   const goal = String(profile.primaryGoal || "general_fitness").toLowerCase();
   const level = String(profile.fitnessLevel || "beginner").toLowerCase();
   const baseMinutes = {
@@ -2257,7 +2338,7 @@ function workoutGoalCardMarkup(goal, daysPerWeek) {
     ? "Example: strength on Monday, Wednesday and Friday; easy cardio on Tuesday and Saturday; rest or gentle movement on the other days. Adjust this to your chosen workout split."
     : "Fit cardio around your strength sessions and recovery; it does not need to be done every day.";
   const days = Number(daysPerWeek);
-  const suggestedMinutes = getGoalAwareCardioMinutes(profileSnapshot || {});
+  const suggestedMinutes = getGoalAwareCardioMinutes();
   return `<section class="card workout-cardio-guidance">
     <div class="card-label">${guidance.title}</div>
     <p class="card-sub"><strong>${guidance.frequency}</strong> · ${guidance.duration} each</p>
@@ -2347,7 +2428,16 @@ function startWorkoutCountdown(workout) {
   if (Date.now() < deadline) workoutCountdownInterval = window.setInterval(paint, 250);
 }
 
-function renderWorkout(workout, plan) {
+function renderWorkoutCardio() {
+  const el = $("workout-content");
+  const before = el.querySelector(".workout-plan-line, .workout-session-card");
+  if (!before || !workoutProfile || el.querySelector(".workout-cardio-guidance, #workout-preview-attendance")) return;
+  before.insertAdjacentHTML("beforebegin", workoutGoalCardMarkup(workoutProfile.primaryGoal, workoutProfile.daysPerWeek));
+  const button = $("start-goal-cardio");
+  button?.addEventListener("click", () => startGoalAwareCardioTimer(Number(button.dataset.minutes), "Treadmill"));
+}
+
+function renderWorkout(workout, plan, typedDuration = "") {
   const exercises = Array.isArray(workout.exercises) ? workout.exercises : [];
   const el = $("workout-content");
   const missingExerciseName = exercises.find((exercise) =>
@@ -2394,7 +2484,9 @@ function renderWorkout(workout, plan) {
     ? (exercise.equipmentRequired || []).join(", ") || exercise.equipmentName || "Gym equipment"
     : "Bodyweight");
   const canChangeDuration = workoutGymCheckedIn && !completedWorkout && loggedSets === 0 && Boolean(plan?.nextWorkout);
-  const cardioGuidance = workoutGoalCardMarkup(profileSnapshot?.primaryGoal, profileSnapshot?.daysPerWeek);
+  workoutPreview = completedWorkout ? null : {
+    account: AuthState.generation, date: getLocalDateKey(), workout, plan,
+  };
   const workoutTimerPanel = !completedWorkout && workoutGymCheckedIn
     ? `<section class="workout-countdown-panel" aria-live="polite"><span>TIME REMAINING</span><strong id="workout-countdown">--:--</strong></section>
        <section class="workout-time-up-modal" id="workout-time-up-modal" role="dialog" aria-modal="true" aria-labelledby="workout-time-up-title" hidden>
@@ -2514,7 +2606,6 @@ function renderWorkout(workout, plan) {
 
   el.innerHTML = `
     ${workoutTimerPanel}
-    ${cardioGuidance}
     ${planName ? `<div class="workout-plan-line"><span>YOUR PLAN</span><strong>${escapeWorkoutText(planName)}</strong>${plan?.nextWorkout?.label ? `<span>· ${escapeWorkoutText(plan.nextWorkout.label)}</span>` : ""}</div>` : ""}
     <section class="workout-session-card">
       <div class="workout-session-top"><span class="workout-eyebrow">TODAY'S SESSION</span><span>${completedWorkout ? "COMPLETE" : "IN PROGRESS"}</span></div>
@@ -2547,6 +2638,7 @@ function renderWorkout(workout, plan) {
   const changeDurationButton = $("change-workout-duration");
   if (changeDurationButton) {
     const durationInput = $("active-workout-duration");
+    durationInput.value = typedDuration;
     const feedback = $("change-workout-duration-feedback");
     changeDurationButton.addEventListener("click", async () => {
       if (!isWorkoutDurationValid(durationInput)) {
@@ -2583,12 +2675,7 @@ function renderWorkout(workout, plan) {
     });
   }
 
-  const startCardioButton = $("start-goal-cardio");
-  if (startCardioButton) {
-    startCardioButton.addEventListener("click", () => {
-      startGoalAwareCardioTimer(Number(startCardioButton.dataset.minutes), "Treadmill");
-    });
-  }
+  renderWorkoutCardio();
 
   const logSetButton = $("log-workout-set");
   if (logSetButton && active) {
@@ -2619,12 +2706,13 @@ function renderWorkout(workout, plan) {
         : exercise);
       renderWorkout({ ...workout, exercises: updatedExercises }, plan);
       if (shouldStartTreadmillTimer) {
-        startGoalAwareCardioTimer(getGoalAwareCardioMinutes(profileSnapshot || {}), "Treadmill");
+        startGoalAwareCardioTimer(getGoalAwareCardioMinutes(), "Treadmill");
       }
     });
   }
 
   const saveExerciseOrder = async (from, to) => {
+    const generation = workoutLoadGeneration;
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0
       || from >= workout.exercises.length || to >= workout.exercises.length || from === to) return;
     const reordered = [...workout.exercises];
@@ -2634,9 +2722,9 @@ function renderWorkout(workout, plan) {
       await Api.post(`/workouts/${workout.id}/reorder-exercises`, {
         workoutExerciseIds: reordered.map((exercise) => exercise.workoutExerciseId),
       });
-      renderWorkout({ ...workout, exercises: reordered }, plan);
+      if (currentWorkoutView(generation)) renderWorkout({ ...workout, exercises: reordered }, plan);
     } catch (error) {
-      showWorkoutNotice(error.message || "Could not reorder exercises.", "error");
+      if (currentWorkoutView(generation)) showWorkoutNotice(error.message || "Could not reorder exercises.", "error");
     }
   };
   el.querySelectorAll(".workout-drag-handle").forEach((handle) => {
@@ -2826,6 +2914,7 @@ function renderWorkout(workout, plan) {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       try { await syncCatalogSelection(); } catch { /* The server remains the authoritative catalog validator. */ }
+      if (!form.isConnected) return;
       const submitButton = form.querySelector('[type="submit"]');
       const body = {
         workoutExerciseId: form.dataset.id,
@@ -2839,6 +2928,7 @@ function renderWorkout(workout, plan) {
       submitButton.textContent = "Rebalancing workout…";
       try {
         const result = await Api.post(`/workouts/${workout.id}/edit-exercise`, body, { timeoutMs: 60000 });
+        if (!form.isConnected) return;
         await loadWorkout();
         showWorkoutNotice(`Exercise updated. FACHS refreshed ${result.rebalancedExerciseCount} other movement${result.rebalancedExerciseCount === 1 ? "" : "s"} for workout coverage.`, "success");
       } catch (error) {
@@ -2912,6 +3002,7 @@ function renderWorkout(workout, plan) {
           workoutExerciseId: button.dataset.id,
           reason: "user_preference",
         }, { timeoutMs: 60000 });
+        if (!button.isConnected) return;
         await loadWorkout();
         showWorkoutNotice(result.explanation || "Exercise updated to match your available equipment.", "success");
       } catch (error) {
