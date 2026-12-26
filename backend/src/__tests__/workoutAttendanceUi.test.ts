@@ -49,7 +49,7 @@ function openApp(route: string, checkedIn: boolean, options: {
       default: return {};
     }
   });
-  const post = vi.fn(async (url: string) => {
+  const post = vi.fn(async (url: string): Promise<unknown> => {
     if (url === "/gym/checkin") checkedIn = true;
     if (url === "/workouts/generate") {
       if (!options.expired) return { workout: session, exercises: session.exercises };
@@ -216,7 +216,7 @@ describe("Workout attendance navigation", () => {
     const { document, get, post } = openApp("/workout", true, options);
     await vi.waitFor(() => expect(document.getElementById("complete-workout-btn")).toBeTruthy());
     const finish = pendingResponse();
-    post.mockImplementationOnce(async () => { await finish.promise; return { status: "completed" }; });
+    post.mockReturnValueOnce(finish.promise);
     get.mockClear();
     document.getElementById("complete-workout-btn")!.click();
     document.querySelector<HTMLButtonElement>('[data-tab="friends"]')!.click();
@@ -224,7 +224,7 @@ describe("Workout attendance navigation", () => {
     expect(document.getElementById("complete-workout-btn")).toBeNull();
     expect(get).not.toHaveBeenCalled();
     options.plan.dailyWorkoutLocked = true;
-    finish.resolve(null);
+    finish.resolve({ status: "completed" });
     await vi.waitFor(() => expect(document.querySelector(".workout-day-complete-card")).toBeTruthy());
     expect(get.mock.calls.flat()).toContain("/workouts/plan");
     get.mockClear();
