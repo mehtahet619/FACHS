@@ -3196,139 +3196,22 @@ function renderOsmPlacesMap(containerId, places) {
 function gymEscapeHtml(value) {
   return String(value ?? "").replace(/[&<>\"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[character]);
 }
-async function setupGymIntelligence(selectedGym) {
-  if (selectedGym) {
-    $("gym-change-selection")?.addEventListener("click", async () => { try { const [status, history] = await Promise.all([Api.get("/gym/today"), Api.get("/gym/history")]); renderGym(status, history, null); } catch (error) { console.error("[GymCrowd] Could not change gym:", error); } });
-    await loadGymCrowdForecast(selectedGym.id);
-    $("gym-report-crowd")?.addEventListener("click", async () => {
-      const button = $("gym-report-crowd"); button.disabled = true;
-      try { await Api.post(`/gym/${encodeURIComponent(selectedGym.id)}/observations`, { crowdPercent: Number($("gym-report-level").value), source: "manual" }); await loadGymCrowdForecast(selectedGym.id); button.textContent = "Thanks, observation shared"; }
-      catch (error) { button.textContent = error.message || "Could not share"; }
-      finally { button.disabled = false; }
-    });
-  } else { await loadGymSelectionForm(); }
-}
-
-async function loadGymSelectionForm() {
-  const cityInput = $("gym-city-input"); if (!cityInput) return;
-  const cityList = $("gym-city-options"); const cityStatus = $("gym-city-status"); const searchStatus = $("gym-search-status");
-  const gymSelect = $("gym-result-select"); const saveButton = $("gym-save-selection"); let timer;
-  cityInput.addEventListener("input", () => {
-    clearTimeout(timer); const query = cityInput.value.trim(); if (query.length < 2) { cityList.replaceChildren(); return; }
-    timer = setTimeout(async () => { try { const result = await Api.get(`/gym/cities?q=${encodeURIComponent(query)}`); cityList.innerHTML = (result.cities || []).map(city => `<option value="${gymEscapeHtml(city)}"></option>`).join(""); cityStatus.textContent = "Choose a city from the suggestions."; } catch (error) { cityStatus.textContent = error.message; } }, 250);
-  });
-  $("gym-search-button")?.addEventListener("click", async () => {
-    const city = cityInput.value.trim(); if (!city) { searchStatus.textContent = "Select a city first."; return; }
-    const button = $("gym-search-button"); button.disabled = true; searchStatus.textContent = "Searching…";
-    try { const query = $("gym-search-input").value.trim() || "gyms"; const result = await Api.get(`/gym/search?city=${encodeURIComponent(city)}&q=${encodeURIComponent(query)}`); gymSelect.innerHTML = `<option value="">Select your gym</option>` + (result.gyms || []).map(gym => `<option value="${gymEscapeHtml(gym.id)}">${gymEscapeHtml(gym.name)} · ${gymEscapeHtml(gym.address || "")}</option>`).join(""); gymSelect.hidden = false; saveButton.hidden = false; renderOsmPlacesMap("gym-discovery-map", result.gyms || []); if (result.warning || result.provider === "database_fallback") { searchStatus.textContent = result.gyms?.length ? `Live OpenStreetMap search is temporarily unavailable. Showing ${result.gyms.length} gyms saved in FACHS. Try again shortly.` : "OpenStreetMap search is temporarily unavailable, so FACHS could not check mapped gyms. Try again shortly or add your gym manually."; } else { searchStatus.textContent = result.gyms?.length ? `${result.gyms.length} gyms found within the city search area.` : "No gyms are mapped in OpenStreetMap within 20 km of this city. Try a nearby locality or add your gym manually."; } }
-    catch (error) { searchStatus.textContent = error.message; } finally { button.disabled = false; }
-  });
-  saveButton?.addEventListener("click", async () => { if (!gymSelect.value) { searchStatus.textContent = "Select a gym first."; return; } saveButton.disabled = true; try { await Api.post("/gym/select", { gymId: gymSelect.value, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata" }); await loadGym(); } catch (error) { searchStatus.textContent = error.message; saveButton.disabled = false; } });
-  $("gym-manual-create")?.addEventListener("click", async () => { const name = $("gym-manual-name").value.trim(); const city = cityInput.value.trim(); if (!name || !city) { searchStatus.textContent = "Enter a gym name and city."; return; } try { await Api.post("/gym/create", { name, city, address: $("gym-manual-address").value.trim(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata" }); await loadGym(); } catch (error) { searchStatus.textContent = error.message; } });
-}
-
-function formatGymHour(hour) {
-  const value = Number(hour);
-  if (!Number.isFinite(value)) return String(hour);
-  return new Date(Date.UTC(2020, 0, 1, value)).toLocaleTimeString([], { hour: "numeric", hour12: true, timeZone: "UTC" });
-}
-
-function renderGymOpeningSchedule(schedule, known) {
-  if (!known || !Array.isArray(schedule) || !schedule.length) {
-    return '<div class="gym-hours-empty">Weekly opening hours have not been published by this gym yet. Crowd estimates are shown separately and do not confirm that the gym is open.</div>';
-  }
-  return `<section class="gym-opening-hours" aria-label="Weekly gym opening hours">
-    <div class="gym-crowd-section-heading"><strong>Weekly operating hours</strong><span>Gym listing</span></div>
-    <div class="gym-opening-hours-grid">${schedule.map((day) => `
-      <div class="gym-opening-day">
-        <span>${gymEscapeHtml(day.day)}</span>
-        <strong>${day.closed || !day.intervals?.length ? "Closed / unavailable" : day.intervals.map(gymEscapeHtml).join(", ")}</strong>
-      </div>`).join("")}
-    </div>
-  </section>`;
-}
-
-function renderGymCrowdDay(day, index) {
-  const dateLabel = new Date(`${day.date}T12:00:00Z`).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
-  const hoursMarkup = day.hours?.length
-    ? day.hours.map((item) => `
-      <div class="gym-crowd-hour">
-        <span>${formatGymHour(item.hour)}</span>
-        <div class="gym-crowd-track" role="img" aria-label="Predicted crowd ${item.crowdPercent} percent"><i style="width:${item.crowdPercent}%" class="${item.crowdPercent >= 80 ? "is-busy" : item.crowdPercent >= 55 ? "is-moderate" : "is-quiet"}"></i></div>
-        <b>${item.crowdPercent}%</b>
-        <small>${gymEscapeHtml(String(item.crowdLevel || "").replaceAll("_", " "))}${item.isHighCrowd ? " · high crowd likely" : ""}${item.source === "ml" ? " · model" : ""}</small>
-      </div>`).join("")
-    : '<p class="gym-hours-empty">No operating hours are listed for this day.</p>';
-  const hoursLabel = day.openingIntervals?.length ? day.openingIntervals.join(", ") : (day.isOpen === null ? "Verified opening hours unavailable" : "Closed today");
-  return `<details class="gym-crowd-day" ${index === 0 ? "open" : ""}>
-    <summary><span><strong>${gymEscapeHtml(dateLabel)}</strong><small>${gymEscapeHtml(hoursLabel)}</small></span><span class="gym-crowd-day-count">${day.hours?.length || 0} hourly estimates</span></summary>
-    <div class="gym-crowd-day-content">${hoursMarkup}</div>
-  </details>`;
-}
-
-async function loadGymCrowdForecast(gymId) {
-  const target = $("gym-crowd-forecast");
-  if (!target) return;
-  target.innerHTML = '<div class="empty-state">Loading gym hours and crowd forecast…</div>';
-  try {
-    const result = await Api.get(`/gym/${encodeURIComponent(gymId)}/forecast`, { timeoutMs: 150000 });
-    const evaluation = result.evaluation || {};
-    const sourceBreakdown = result.trainingSampleBreakdown || {};
-    const officialSamples = Number(sourceBreakdown.officialDataset || 0);
-    const memberSamples = Number(sourceBreakdown.memberObservations || 0);
-    const trainingSummary = Number(result.trainingSamples || 0) > 0
-      ? `Training records: ${Number(result.trainingSamples)} (${officialSamples} licensed dataset · ${memberSamples} FACHS member reports)`
-      : "No crowd observations yet · using low-confidence baseline estimates";
-    const errorSummary = Number(evaluation.evaluatedCount || 0) > 0
-      ? `Prediction MAE: ${Number(evaluation.mae).toFixed(1)} points · RMSE: ${Number(evaluation.rmse).toFixed(1)} · evaluated hours: ${Number(evaluation.evaluatedCount)}`
-      : "Prediction error tracking starts when actual crowd reports are submitted";
-    const recommendations = result.recommendations || {};
-    const least = recommendations.leastCrowded;
-    const busiest = recommendations.busiest;
-    const recommendationMarkup = recommendations.date && (least || busiest)
-      ? `<section class="gym-crowd-recommendations">
-          ${least ? `<div><span>Best estimated time</span><strong>${formatGymHour(least.hour)}</strong><small>${least.crowdPercent}% predicted crowd · ${least.confidence} confidence</small></div>` : ""}
-          ${busiest ? `<div><span>Busiest estimated time</span><strong>${formatGymHour(busiest.hour)}</strong><small>${busiest.crowdPercent}% predicted crowd · ${busiest.confidence} confidence</small></div>` : ""}
-        </section>`
-      : '<p class="gym-hours-empty">No operating-hour forecast is available yet.</p>';
-    target.innerHTML = `
-      <section class="gym-crowd-current-status">
-        <strong>Current gym status</strong>
-        <span class="gym-crowd-status-pill ${result.currentStatus?.status === "open" ? "is-open" : result.currentStatus?.status === "closed" ? "is-closed" : "is-unknown"}">${result.currentStatus?.status === "open" ? "OPEN NOW" : result.currentStatus?.status === "closed" ? "CLOSED NOW" : "HOURS UNKNOWN"}</span>
-        <small>${result.currentStatus?.status === "unknown" ? "Verified opening hours are unavailable for this gym." : `Checked ${new Date(result.currentStatus.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${gymEscapeHtml(result.currentStatus.timezone || result.timezone || "local time")}`}</small>
-      </section>
-      ${renderGymOpeningSchedule(result.openingSchedule, result.openingHoursKnown)}
-      <div class="gym-crowd-section-heading"><strong>Visit recommendations</strong><span>Based on today's remaining open hours</span></div>
-      ${recommendationMarkup}
-      <div class="gym-crowd-section-heading"><strong>Today's hourly crowd forecast</strong><span>Estimates, not live occupancy</span></div>
-      <div class="gym-crowd-days">${(result.days || []).map(renderGymCrowdDay).join("") || '<div class="gym-hours-empty">No forecast data returned.</div>'}</div>
-      <p class="gym-crowd-disclaimer">Crowd levels are estimates based on available historical data and FACHS member reports. Predictions are shown only during listed opening hours. Holiday or temporary closures must be reflected in the gym's verified schedule.</p>
-    `;
-  } catch (error) {
-    target.innerHTML = `<div class="banner banner-error">${gymEscapeHtml(error.message || "Could not load the forecast.")}</div><button class="btn btn-outline" id="gym-crowd-retry" type="button">Retry forecast</button>`;
-    $("gym-crowd-retry")?.addEventListener("click", () => { void loadGymCrowdForecast(gymId); });
-  }
-}
 
 async function loadGym() {
   const el = $("gym-content");
   el.innerHTML = `<div class="empty-state">Loading…</div>`;
   try {
-    const [status, history, selected] = await Promise.all([Api.get("/gym/today"), Api.get("/gym/history"), Api.get("/gym/selected")]);
-    renderGym(status, history, selected.gym);
+    const [status, history] = await Promise.all([Api.get("/gym/today"), Api.get("/gym/history")]);
+    renderGym(status, history);
   } catch (e) {
     el.innerHTML = `<div class="empty-state">${e.message}</div>`;
   }
 }
 
-function renderGym(status, history, selectedGym) {
+function renderGym(status, history) {
   const el = $("gym-content");
   const checkedIn = status.checkedIn;
   el.innerHTML = `
-    <div class="card gym-intelligence-card">
-      <div class="card-label"> Gym crowd intelligence</div>
-      ${selectedGym ? `<strong>${gymEscapeHtml(selectedGym.name)}</strong><p class="card-sub">${gymEscapeHtml(selectedGym.city)} · Shared gym dataset</p><div id="gym-crowd-forecast"><div class="empty-state">Loading 7-day forecast…</div></div><label class="form-label" for="gym-report-level">How crowded is it right now?</label><select class="input" id="gym-report-level"><option value="20">Quiet</option><option value="45">Moderate</option><option value="70">Busy</option><option value="90">Very busy</option></select><button class="btn btn-outline" id="gym-report-crowd" type="button">Share crowd observation</button><button class="btn btn-outline" id="gym-change-selection" type="button">Change gym</button>` : `<p class="card-sub">Select your city, then choose your gym. Members of the same gym share its crowd history.</p><label class="form-label" for="gym-city-input">City</label><input class="input" id="gym-city-input" list="gym-city-options" placeholder="Start typing a city" autocomplete="off"><datalist id="gym-city-options"></datalist><div id="gym-city-status" class="card-sub"></div><label class="form-label" for="gym-search-input">Gym search</label><input class="input" id="gym-search-input" value="gyms" placeholder="Gym name"><button class="btn btn-mint" id="gym-search-button" type="button">Find gyms</button><div id="gym-search-status" class="card-sub"></div><select class="input" id="gym-result-select" hidden><option value="">Select your gym</option></select><button class="btn btn-mint" id="gym-save-selection" type="button" hidden>Use this gym</button><div id="gym-discovery-map" class="fitos-osm-map"></div><details><summary>Can’t find your gym? Add it manually</summary><input class="input" id="gym-manual-name" placeholder="Gym name"><input class="input" id="gym-manual-address" placeholder="Address (optional)"><button class="btn btn-outline" id="gym-manual-create" type="button">Add gym</button></details>`}
-    </div>
     <div class="card">
       <div class="card-label"> Attendance</div>
       ${
@@ -3337,11 +3220,7 @@ function renderGym(status, history, selectedGym) {
           : `<div class="card-sub">Check in to build today's workout.</div>`
       }
     </div>
-    <div class="btn-row" style="margin-bottom:14px;">
-      <button class="btn btn-mint" id="scan-btn" ${checkedIn ? "disabled" : ""}>Scan QR</button>
-      <button class="btn btn-outline" id="manual-btn" ${checkedIn ? "disabled" : ""}>Mark manually</button>
-    </div>
-    <div id="scan-area"></div>
+    <button type="button" class="btn btn-mint" id="manual-btn" ${checkedIn ? "disabled" : ""}>Mark manually</button>
     <div class="card">
       <div class="card-label">History (last 30)</div>
       ${
@@ -3352,91 +3231,24 @@ function renderGym(status, history, selectedGym) {
     </div>
   `;
 
-  // Keep check-in controls above the crowd report until attendance is marked.
-  if (!checkedIn) {
-    $("scan-area").after(el.querySelector(".gym-intelligence-card"));
-    $("screen-gym").scrollTop = 0;
-  }
-  $("manual-btn").addEventListener("click", async () => {
+  if (!checkedIn) $("screen-gym").scrollTop = 0;
+  const button = $("manual-btn");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    el.querySelector(".banner-error")?.remove();
     try {
       await Api.post("/gym/checkin", { method: "manual" });
       await loadGym();
       await continueAfterGymAttendance();
     } catch (e) {
-      el.innerHTML = `<div class="banner banner-error">${e.message}</div>` + el.innerHTML;
+      const error = document.createElement("div");
+      error.className = "banner banner-error";
+      error.setAttribute("role", "alert");
+      error.textContent = e.message;
+      button.before(error);
+      button.disabled = false;
     }
   });
-
-  $("scan-btn").addEventListener("click", () => startQrScan());
-  void setupGymIntelligence(selectedGym);
-}
-
-async function startQrScan() {
-  const area = $("scan-area");
-  area.innerHTML = `
-    <div class="camera-panel" style="aspect-ratio: 1/1; margin-bottom: 14px;">
-      <video id="qr-video" autoplay playsinline muted></video>
-      <canvas id="qr-canvas" style="display:none;"></canvas>
-      <div class="camera-feedback" id="qr-feedback" style="display:block;">Point camera at the gym's check-in QR code</div>
-    </div>
-    <button class="btn btn-outline" id="qr-cancel">Cancel</button>
-  `;
-  const video = $("qr-video");
-  const canvas = $("qr-canvas");
-  const ctx = canvas.getContext("2d");
-  let stream;
-  let stop = false;
-
-  $("qr-cancel").addEventListener("click", () => {
-    stop = true;
-    if (stream) stream.getTracks().forEach((t) => t.stop());
-    area.innerHTML = "";
-  });
-
-  if (typeof jsQR === "undefined") {
-    $("qr-feedback").textContent = "QR scanning library failed to load — use manual check-in instead.";
-    return;
-  }
-
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-    video.srcObject = stream;
-  } catch (e) {
-    $("qr-feedback").textContent = "Camera permission denied. Use manual check-in instead.";
-    return;
-  }
-
-  function tick() {
-    if (stop) return;
-    if (video.readyState === video.HAVE_ENOUGH_DATA) {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const code = jsQR(imageData.data, imageData.width, imageData.height);
-      if (code) {
-        stop = true;
-        stream.getTracks().forEach((t) => t.stop());
-        confirmQrCheckin();
-        return;
-      }
-    }
-    requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
-}
-
-async function confirmQrCheckin() {
-  const area = $("scan-area");
-  area.innerHTML = `<div class="empty-state">QR detected — checking in…</div>`;
-  try {
-    await Api.post("/gym/checkin", { method: "qr" });
-  } catch (e) {
-    area.innerHTML = `<div class="banner banner-error">${e.message}</div>`;
-    return;
-  }
-  await loadGym();
-  await continueAfterGymAttendance();
 }
 
 /* ================= GYM SCAN ================= */

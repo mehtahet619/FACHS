@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import '../api/api_client.dart';
 import '../posthog/posthog.dart';
 import '../theme/app_theme.dart';
@@ -38,7 +37,8 @@ class _GymScreenState extends State<GymScreen> {
     }
   }
 
-  Future<void> _checkin(String method) async {
+  Future<void> _checkin() async {
+    const method = "manual";
     try {
       await ApiClient.instance.post("/gym/checkin", {"method": method});
       capturePostHogEvent(
@@ -51,15 +51,6 @@ class _GymScreenState extends State<GymScreen> {
         _banner = e.message; // e.g. "Already checked in today"
         _bannerIsError = true;
       });
-    }
-  }
-
-  Future<void> _scanQr() async {
-    final scanned = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const _QrScanScreen()),
-    );
-    if (scanned == true) {
-      await _checkin("qr");
     }
   }
 
@@ -91,11 +82,7 @@ class _GymScreenState extends State<GymScreen> {
               ],
             ),
           ),
-          Row(children: [
-            Expanded(child: MintButton(label: "Scan QR", onPressed: checkedIn ? null : _scanQr)),
-            const SizedBox(width: 10),
-            Expanded(child: OutlineButton(label: "Mark manually", onPressed: checkedIn ? null : () => _checkin("manual"))),
-          ]),
+          MintButton(label: "Mark manually", onPressed: checkedIn ? null : _checkin),
           const SizedBox(height: 14),
           AppCard(
             child: Column(
@@ -122,32 +109,6 @@ class _GymScreenState extends State<GymScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _QrScanScreen extends StatefulWidget {
-  const _QrScanScreen();
-  @override
-  State<_QrScanScreen> createState() => _QrScanScreenState();
-}
-
-class _QrScanScreenState extends State<_QrScanScreen> {
-  bool _handled = false;
-
-  void _onDetect(BarcodeCapture capture) {
-    if (_handled) return;
-    if (capture.barcodes.isNotEmpty) {
-      _handled = true;
-      Navigator.of(context).pop(true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("Scan gym QR code")),
-      body: MobileScanner(onDetect: _onDetect),
     );
   }
 }

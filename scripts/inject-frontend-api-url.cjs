@@ -135,9 +135,9 @@ const conditionalCss = '<script>if (window.FACHS_FULL_APP) { for (const item of 
 html = replaceRequired(html, /<script type="application\/ld\+json">/, conditionalCss + '\n<script type="application/ld+json">');
 
 // Separate protected-screen markup from the initial HTML response.
-const firstScript = '<script src="https://cdnjs.cloudflare.com/ajax/libs/jsqr/1.4.0/jsQR.js">';
+const scriptsMarker = "<!-- FACHS application scripts -->";
 const shellStart = html.indexOf("<!-- ============ PUBLIC HELP CENTER ============ -->");
-const scriptsStart = html.indexOf(firstScript, shellStart);
+const scriptsStart = html.indexOf(scriptsMarker, shellStart);
 const shellEnd = html.lastIndexOf("</div>", scriptsStart);
 if (shellStart < 0 || scriptsStart < 0 || shellEnd <= shellStart) throw new Error("FACHS application shell boundaries changed");
 const shell = html.slice(shellStart, shellEnd);
@@ -165,12 +165,12 @@ console.log("Validated clean public markup and separate application shell.");
 
 // Delay the existing video until visible, keeping the original player.
 html = replaceRequired(html, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/Y5rbpn0z6Ow"/, 'data-fachs-video="https://www.youtube-nocookie.com/embed/Y5rbpn0z6Ow"');
-const oldStart = html.indexOf(firstScript);
+const oldStart = html.indexOf(scriptsMarker);
 const oldEnd = html.indexOf("</body>", oldStart);
 if (oldStart < 0 || oldEnd <= oldStart) throw new Error("FACHS script boundaries changed");
-const oldScripts = html.slice(oldStart, oldEnd);
+const oldScripts = html.slice(oldStart + scriptsMarker.length, oldEnd);
 const tags = [...oldScripts.matchAll(/<script src="([^"]+)"([^>]*)><\/script>/g)];
-if (tags.length !== 13 || oldScripts.replace(/<script src="([^"]+)"([^>]*)><\/script>/g, "").trim()) throw new Error("Unexpected FACHS script list");
+if (tags.length !== 12 || oldScripts.replace(/<script src="([^"]+)"([^>]*)><\/script>/g, "").trim()) throw new Error("Unexpected FACHS script list");
 const publicNames = new Set(["config.js", "analytics.js", "hourly-active-users.js", "api.js", "pricing-guesses.js"]);
 const common = tags.filter(tag => publicNames.has(tag[1].split("?")[0]));
 const full = tags.filter(tag => !publicNames.has(tag[1].split("?")[0]));

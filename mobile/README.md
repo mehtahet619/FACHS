@@ -2,7 +2,7 @@
 
 A native Android/iOS client for the same backend the web version uses —
 same 5 screens (Today, Workout, Diet, Vision, Gym), same REST API, real
-camera-based pose detection and QR check-in.
+camera-based pose detection and manual gym check-in.
 
 ## Honesty check before you start
 
@@ -10,7 +10,7 @@ This code was written without a Flutter SDK available to compile or run it
 against (this environment has no Flutter/Dart tooling and no access to
 pub.dev). Every non-trivial package API used here (`camera`'s
 `takePicture()`, `google_mlkit_pose_detection`'s `PoseDetectorOptions` /
-`PoseLandmark` fields, `mobile_scanner`'s `onDetect`/`BarcodeCapture`) was
+`PoseLandmark` fields) was
 individually checked against current package documentation to minimize
 the chance of a mismatch, but it has never actually been run. Budget for
 the possibility of fixing a small error on first run — that's normal for
@@ -61,8 +61,7 @@ counting) won't work in a browser — Google's ML Kit pose detection library
 has no web implementation at all, mobile-only. The screen will tell you
 this clearly rather than silently failing. Everything else (auth,
 onboarding, Today, Workout with equipment substitution, Diet with nearby
-food, Gym check-in including QR scanning — `mobile_scanner` *does* support
-web) works the same as on a phone.
+food, and manual gym check-in) works the same as on a phone.
 
 Once this works, the native Android/iOS build (below) is the same code,
 just targeting a different platform.
@@ -171,7 +170,7 @@ lib/
     workout_screen.dart             generate/view workout, swap exercises
     diet_screen.dart                nutrition plan + nearby food
     vision_screen.dart              camera rep counter (see note below)
-    gym_screen.dart                 QR scan / manual check-in, one per day
+    gym_screen.dart                 manual check-in, one per day
     equipment_scan_screen.dart      shared camera->equipment-detection flow
 ```
 
