@@ -6,6 +6,40 @@ import { describe, expect, it, vi } from "vitest";
 const script = readFileSync(path.resolve(__dirname, "../../../frontend/gamification.js"), "utf8");
 
 describe("Rewards & Friends screen", () => {
+  it.each([
+    { xp: 0, level: 1, progress: 0, remaining: 500, percent: "0%" },
+    { xp: 2175, level: 5, progress: 175, remaining: 325, percent: "35%" },
+    { xp: 2500, level: 6, progress: 0, remaining: 500, percent: "0%" },
+  ])("shows the signed-in member's level progress at $xp XP", async ({ xp, level, progress, remaining, percent }) => {
+    const dom = new JSDOM('<div id="screen-friends" class="active"><div id="friends-content"></div></div>', {
+      url: "https://fachs.fit/friends", runScripts: "outside-only", pretendToBeVisual: true,
+    });
+    const { window } = dom;
+    window.AuthState = { status: "AUTHENTICATED", generation: 1, user: { id: "self" } };
+    window.Api = { get: async () => ({
+      members: [
+        { id: "other", name: "Sam", xp: 3000, isYou: false },
+        { id: "self", name: "Het Mehta", xp, isYou: true },
+      ],
+      currentStreak: 3,
+    }) };
+    try {
+      window.eval(script);
+      const doc = window.document;
+      await vi.waitFor(() => expect(doc.querySelector(".is-you .fitos-friend-avatar")?.textContent).toBe("HM"));
+      expect(doc.querySelector("#fitos-gamification-level")?.textContent).toBe(`Level ${level} · Rank #2`);
+      expect(doc.querySelector("#fitos-gamification-consistency")?.textContent).toBe("3-day streak");
+      const track = doc.querySelector('[role="progressbar"]')!;
+      expect(track.getAttribute("aria-valuemax")).toBe("500");
+      expect(track.getAttribute("aria-valuenow")).toBe(String(progress));
+      expect(track.getAttribute("aria-valuetext")).toBe(`${remaining} XP to Level ${level + 1}`);
+      expect(doc.querySelector(".reward-percent")?.textContent).toBe(percent);
+      expect(doc.querySelector<HTMLElement>("#fitos-gamification-progress")?.style.width).toBe(percent);
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it("refreshes a visible friend's XP without reopening the tab and skips hidden screens", async () => {
     const dom = new JSDOM('<div id="screen-friends" class="screen active"><div id="friends-content"></div></div>', {
       url: "https://fachs.fit/friends", runScripts: "outside-only", pretendToBeVisual: true,
