@@ -94,9 +94,7 @@ class _VisionScreenState extends State<VisionScreen> {
   Future<void> _start() async {
     setState(() => _error = null);
     if (kIsWeb) {
-      // Google's ML Kit is Android/iOS only — it has no web implementation
-      // at all, so there's nothing to fall back to here (unlike
-      // mobile_scanner's QR reader, which does ship a web/ZXing backend).
+      // Google's ML Kit pose detection only supports Android and iOS.
       setState(() => _error =
           "Vision Coach's pose detection only runs on the installed Android/iOS app — Google's ML Kit doesn't support browsers. Everything else in this app works on web.");
       return;

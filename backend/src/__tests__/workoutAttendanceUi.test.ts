@@ -29,7 +29,6 @@ function openApp(route: string, checkedIn: boolean, options: {
       case "/auth/me": return { authenticated: options.authenticated ?? true, user: { profileComplete: true } };
       case "/gym/today": return { checkedIn, attendance: checkedIn ? { method: "manual", checkedInAt: new Date().toISOString() } : null };
       case "/gym/history": return [];
-      case "/gym/selected": return { gym: null };
       case "/workouts/plan": return options.plan ?? {
         activePlan: { structureKey: "PPL", structureLabel: "Push Pull Legs" }, cycleStatus: "IN_PROGRESS",
         nextWorkout: { key: "push", label: "Push", muscles: ["chest"] },
@@ -134,17 +133,33 @@ describe("Workout attendance navigation", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("returns to Workout after a successful QR check-in without auto-generating", async () => {
-    const { document, location, post } = openApp("/workout", false);
-    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
-    document.getElementById("workout-check-in-action")!.click();
-    await vi.waitFor(() => expect(document.getElementById("scan-btn")).toBeTruthy());
-    // Simulate the scanner's successful detection callback without using a camera.
-    const confirmed = new Script("confirmQrCheckin()").runInContext(dom.getInternalVMContext());
+  it.each([false, true])("shows only manual attendance and history when checkedIn is %s", async checkedIn => {
+    const { document, get } = openApp("/gym", checkedIn);
+    await vi.waitFor(() => expect(document.getElementById("manual-btn")).toBeTruthy());
+    const gym = document.getElementById("gym-content")!;
+    expect(gym.querySelectorAll("button")).toHaveLength(1);
+    expect(gym.querySelector<HTMLButtonElement>("#manual-btn")?.disabled).toBe(checkedIn);
+    expect(gym.textContent).toContain("History (last 30)");
+    expect(gym.textContent).not.toMatch(/Scan QR|Gym crowd intelligence/i);
+    expect(gym.querySelector("#scan-area, .gym-intelligence-card")).toBeNull();
+    expect(get.mock.calls.flat().filter(url => url.startsWith("/gym/")).sort())
+      .toEqual(["/gym/history", "/gym/today"]);
+  });
+
+  it("allows a failed manual check-in to be retried and returns to Workout without auto-generating", async () => {
+    const { document, location, post } = openApp("/gym", false);
+    await vi.waitFor(() => expect(document.getElementById("manual-btn")).toBeTruthy());
+    post.mockRejectedValueOnce(new Error("Offline"));
+    const button = document.querySelector<HTMLButtonElement>("#manual-btn")!;
+    button.click();
+    expect(button.disabled).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector("#gym-content [role=alert]")?.textContent).toBe("Offline"));
+    expect(button.disabled).toBe(false);
+    button.click();
     await vi.waitFor(() => expect(document.querySelector(".gym-choice-yes")).toBeTruthy());
-    expect(post).toHaveBeenCalledWith("/gym/checkin", { method: "qr" });
+    expect(post).toHaveBeenCalledWith("/gym/checkin", { method: "manual" });
+    expect(post).toHaveBeenCalledTimes(2);
     document.querySelector<HTMLButtonElement>(".gym-choice-yes")!.click();
-    await confirmed;
     await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
     expect(location.pathname).toBe("/workout");
     expect(post.mock.calls.flat()).not.toContain("/workouts/generate");
