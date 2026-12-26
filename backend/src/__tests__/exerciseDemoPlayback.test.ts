@@ -70,7 +70,7 @@ interface DemoModule {
 
 function loadDemoModule(windowStub: unknown, documentStub: unknown, apiStub: unknown): DemoModule {
   const start = APP_SOURCE.indexOf("let youtubeIframeApiPromise = null;");
-  const end = APP_SOURCE.indexOf("function renderWorkout(workout, plan) {");
+  const end = APP_SOURCE.indexOf("const pendingWorkoutSets =", start);
   if (start < 0 || end <= start) {
     throw new Error("Could not locate the demonstration player functions in frontend/app.js");
   }
