@@ -14,7 +14,15 @@ const session = {
   exercises: [{ workoutExerciseId: "press", exerciseName: "Bench press", targetSets: 3, repRangeLow: 8, repRangeHigh: 12 }],
 };
 
+function pendingResponse() {
+  let resolve!: (value: unknown) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<unknown>((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
 function openApp(route: string, checkedIn: boolean, options: {
+  pending?: Record<string, Promise<unknown>>;
   workout?: object;
   plan?: object;
   confirmed?: boolean;
@@ -25,6 +33,7 @@ function openApp(route: string, checkedIn: boolean, options: {
   const { window } = dom;
   const today = new Intl.DateTimeFormat("en-CA").format(new Date());
   const get = vi.fn(async (url: string): Promise<unknown> => {
+    if (options.pending?.[url]) return options.pending[url];
     switch (url) {
       case "/auth/me": return { authenticated: options.authenticated ?? true, user: { profileComplete: true } };
       case "/gym/today": return { checkedIn, attendance: checkedIn ? { method: "manual", checkedInAt: new Date().toISOString() } : null };
@@ -56,6 +65,121 @@ function openApp(route: string, checkedIn: boolean, options: {
 
 describe("Workout attendance navigation", () => {
   afterEach(() => dom.window.close());
+
+  it("mounts the planner on the tab click and keeps early edits as each request settles", async () => {
+    const plan = pendingResponse();
+    const today = pendingResponse();
+    const gym = pendingResponse();
+    const { get, post, document } = openApp("/friends", true, { pending: {
+      "/workouts/plan": plan.promise, "/workouts/today": today.promise,
+      "/equipment/gym-profile": gym.promise, "/user/profile": pendingResponse().promise,
+    } });
+    await vi.waitFor(() => expect(document.querySelector("#screen-friends.active")).toBeTruthy());
+    document.querySelector<HTMLButtonElement>('[data-tab="workout"]')!.click();
+    for (const selector of [".workout-plan-card .circular-progress", ".workout-next-plan-card", "#workout-scan-btn:enabled",
+      "#workout-duration-minutes:enabled", "#build-workout-btn:disabled", "#workout-order-preview"]) {
+      expect(document.querySelector(selector)).toBeTruthy();
+    }
+    expect(get.mock.calls.flat()).toEqual(expect.arrayContaining([
+      "/workouts/plan", "/gym/today", "/equipment/gym-profile", "/user/profile",
+    ]));
+    expect(get.mock.calls.flat()).not.toContain("/workouts/today");
+    const input = document.querySelector<HTMLInputElement>("#workout-duration-minutes")!;
+    input.value = "45";
+    input.dispatchEvent(new dom.window.Event("input"));
+    const push = { key: "push", label: "Push", muscles: ["chest"] };
+    plan.resolve({
+      activePlan: { structureKey: "PPL", structureLabel: "Push Pull Legs" }, cycleStatus: "IN_PROGRESS",
+      nextWorkout: push, units: [push], currentIndex: 0, cycleId: "cycle",
+    });
+    await vi.waitFor(() => expect(document.getElementById("workout-selected-targets")?.textContent).toContain("chest"));
+    expect(get.mock.calls.flat()).toContain("/workouts/today");
+    expect(document.querySelector("#build-workout-btn:disabled")).toBeTruthy();
+    today.resolve(null);
+    await vi.waitFor(() => expect(document.getElementById("workout-order-preview")).toBeNull());
+    expect(document.querySelector("#build-workout-btn:disabled")).toBeTruthy();
+    gym.resolve({ gymTourCompleted: true, lastConfirmedDate: new Intl.DateTimeFormat("en-CA").format(new Date()), equipment: ["Bench"] });
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
+    expect(document.getElementById(input.id)).toBe(input);
+    expect(input.value).toBe("45");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("adds late cardio guidance without replacing the timer or the set being edited", async () => {
+    const profile = pendingResponse();
+    const { document } = openApp("/workout", true, { workout: session, pending: { "/user/profile": profile.promise } });
+    await vi.waitFor(() => expect(document.getElementById("log-workout-set")).toBeTruthy());
+    const reps = document.querySelector<HTMLInputElement>("#workout-set-reps")!;
+    const timer = document.getElementById("workout-countdown");
+    expect(timer).toBeTruthy();
+    reps.value = "11";
+    profile.resolve({ primaryGoal: "strength", daysPerWeek: 4 });
+    await vi.waitFor(() => expect(document.getElementById("start-goal-cardio")).toBeTruthy());
+    expect(document.getElementById("workout-countdown")).toBe(timer);
+    expect(document.getElementById("workout-set-reps")).toBe(reps);
+    expect(reps.value).toBe("11");
+  });
+
+  it("immediately previews a returning session and rechecks attendance before allowing edits", async () => {
+    const { document, get, post } = openApp("/workout", true, { workout: session });
+    await vi.waitFor(() => expect(document.getElementById("log-workout-set")).toBeTruthy());
+    document.querySelector<HTMLButtonElement>('[data-tab="friends"]')!.click();
+    const attendance = pendingResponse();
+    get.mockReturnValueOnce(attendance.promise);
+    document.querySelector<HTMLButtonElement>('[data-tab="workout"]')!.click();
+    expect(document.querySelector(".workout-exercise-list[inert]")?.textContent).toContain("Bench press");
+    expect(document.querySelector("#workout-countdown, #log-workout-set, #complete-workout-btn, #change-workout-duration")).toBeNull();
+    attendance.resolve({ checkedIn: false });
+    await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
+    expect(document.querySelector("#log-workout-set, #complete-workout-btn")).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("keeps the scanner and duration available after a failed plan request and retries safely", async () => {
+    const plan = pendingResponse();
+    const pending: Record<string, Promise<unknown>> = { "/workouts/plan": plan.promise };
+    const { document, post } = openApp("/workout", true, { pending });
+    await vi.waitFor(() => expect(document.getElementById("workout-duration-minutes")).toBeTruthy());
+    document.querySelector<HTMLInputElement>("#workout-duration-minutes")!.value = "35";
+    plan.reject(new Error("Offline"));
+    await vi.waitFor(() => expect(document.getElementById("retry-workout-load")).toBeTruthy());
+    expect(document.querySelector("#workout-scan-btn:enabled")).toBeTruthy();
+    expect(document.querySelector("#build-workout-btn:disabled")).toBeTruthy();
+    delete pending["/workouts/plan"];
+    document.getElementById("retry-workout-load")!.click();
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
+    expect(document.querySelector<HTMLInputElement>("#workout-duration-minutes")!.value).toBe("35");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("clears a cached session and ignores late responses when the account changes", async () => {
+    const { document, get } = openApp("/workout", true, { workout: session });
+    await vi.waitFor(() => expect(document.getElementById("log-workout-set")).toBeTruthy());
+    const oldSession = pendingResponse();
+    document.querySelector<HTMLButtonElement>('[data-tab="friends"]')!.click();
+    get.mockReturnValueOnce(oldSession.promise);
+    document.querySelector<HTMLButtonElement>('[data-tab="workout"]')!.click();
+    expect(document.getElementById("workout-content")?.textContent).toContain("Bench press");
+    new Script('AuthState.authenticated({ id: "another-member", profileComplete: true })').runInContext(dom.getInternalVMContext());
+    oldSession.resolve({ checkedIn: true });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(document.getElementById("workout-content")?.textContent).toBe("");
+    expect(document.querySelector("#log-workout-set, #workout-countdown")).toBeNull();
+  });
+
+  it("releases the camera if access arrives after leaving the tab", async () => {
+    const { document } = openApp("/workout", true, { pending: { "/workouts/plan": pendingResponse().promise } });
+    const camera = pendingResponse();
+    const stop = vi.fn();
+    Object.defineProperty(dom.window.navigator, "mediaDevices", { value: { getUserMedia: () => camera.promise } });
+    await vi.waitFor(() => expect(document.getElementById("workout-scan-btn")).toBeTruthy());
+    document.getElementById("workout-scan-btn")!.click();
+    expect(document.querySelector("#eq-scan-capture:disabled")).toBeTruthy();
+    document.querySelector<HTMLButtonElement>('[data-tab="friends"]')!.click();
+    camera.resolve({ getTracks: () => [{ stop }] });
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    expect(document.querySelector("#workout-scan-area video")).toBeNull();
+  });
 
   it.each(["/workout", "/workouts"])("shows %s with a disabled build action before check-in", async route => {
     const { document, location, get, post } = openApp(route, false);
