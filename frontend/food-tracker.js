@@ -24,14 +24,14 @@
   const round2 = (v) => v === null ? null : Math.round(v * 100) / 100;
   const localDate = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   function setStatus(id, message, isError = false) { const el = $(id); if (el) { el.textContent = message; el.style.color = isError ? "#a52b2b" : ""; } }
-  function showView(view) {
+  function showView(view, { refreshLog = true } = {}) {
     root.querySelectorAll("[data-food-view]").forEach((button) => {
       const active = button.dataset.foodView === view;
       button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active));
     });
     root.querySelectorAll(".food-view").forEach((panel) => { panel.hidden = panel.id !== "food-view-" + view; });
     if (view === "nearby") syncMealSetting();
-    if (view === "log") loadLogs().catch((e) => setStatus("food-nearby-status", e.message, true));
+    if (view === "log" && refreshLog) loadLogs().catch((e) => setStatus("food-nearby-status", e.message, true));
   }
   root.querySelectorAll("[data-food-view]").forEach((button) => button.addEventListener("click", () => showView(button.dataset.foodView)));
   let lookupInFlight = false;
@@ -433,7 +433,7 @@
       await api("/nutrition/logs", { method: "POST", body: payload });
       setStatus("food-review-status", "Added to today’s log.");
       await loadLogs();
-      showView("log");
+      showView("log", { refreshLog: false });
     } catch (error) { setStatus("food-review-status", error.message, true); }
     finally { if ($("food-confirm-log")) $("food-confirm-log").disabled = false; }
   }
