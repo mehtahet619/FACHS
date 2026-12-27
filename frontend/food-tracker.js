@@ -313,17 +313,36 @@
     renderReview(product);
     $("food-product-review").scrollIntoView({ behavior: "smooth", block: "start" });
   }
+  let profileKey;
+  function nutritionKey() {
+    return [window.AuthState?.status, window.AuthState?.generation, localDate()].join(":");
+  }
   async function loadNutritionProfile() {
+    if ($("screen-diet") && window.AuthState?.status !== "AUTHENTICATED") return;
+    const key = nutritionKey();
+    if (profileKey === key) return;
+    profileKey = key;
+    state.profile = state.nutritionTargets = state.dailyTotals = null;
+    state.logs = [];
+    $("food-log-list").replaceChildren();
+    $("food-daily-summary").replaceChildren();
+    $("food-daily-balance")?.replaceChildren();
+    renderNutritionGuidance();
     try {
       const profile = await api("/user/profile");
-      state.profile = profile.profile || profile;
-      state.nutritionTargets = profile.nutritionTargets || null;
-      if (!state.nutritionTargets) {
-        try { state.nutritionTargets = await api("/nutrition/targets"); } catch { /* profile-based estimates remain available */ }
+      if (key !== nutritionKey()) return;
+      let targets = profile.nutritionTargets || null;
+      if (!targets) {
+        try { targets = await api("/nutrition/targets"); } catch { /* profile-based estimates remain available */ }
       }
+      if (key !== nutritionKey()) return;
+      state.profile = profile.profile || profile;
+      state.nutritionTargets = targets;
       renderNutritionGuidance();
       try { await loadLogs(); } catch { /* diary can be opened and retried independently */ }
-    } catch { /* onboarding may not be complete; use general references */ }
+    } catch {
+      if (profileKey === key) profileKey = undefined;
+    }
   }
   function renderNutritionGuidance() {
     const output = $("food-nutrition-guidance");
@@ -522,7 +541,9 @@
     host.innerHTML='<h3>Your daily balance</h3><p class="food-data-note">Goal: <strong>'+esc(goalLabels[goal]||goalLabels.general_fitness)+'</strong>. Targets are estimates based on your saved profile.</p>'+progress+'<div class="food-next-step"><strong>What to eat next</strong><p>'+esc(next)+'</p></div><p class="food-data-note">You are always free to choose what you eat. Health scores and macro targets are guidance only. FACHS shows the trade-offs and suggests ways to balance your overall intake, it does not block food choices.</p>';
   }
   async function loadLogs() {
+    const key = nutritionKey();
     const result = await api("/nutrition/logs?date=" + localDate() + "&tzOffset=" + new Date().getTimezoneOffset());
+    if (key !== nutritionKey()) return;
     state.logs = result.entries || [];
     const summary = result.totals || {};
     state.dailyTotals = summary;
@@ -844,7 +865,9 @@
     if (link && link.href && !link.href.startsWith(window.location.origin)) link.rel = "noopener noreferrer";
   });
   window.addEventListener("beforeunload", stopCamera);
-  void loadNutritionProfile();
+  window.addEventListener("fitos:diet-opened", loadNutritionProfile);
+  const dietScreen = $("screen-diet");
+  if (!dietScreen || dietScreen.classList.contains("active")) void loadNutritionProfile();
   // Safety net: never let these forms navigate the page. This must run in the BUBBLE phase and must not call
   // stopPropagation(): a capture-phase stopPropagation at the root keeps the event from ever reaching the forms' own
   // submit handlers, which silently disabled barcode lookup and product search.

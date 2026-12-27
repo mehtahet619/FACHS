@@ -84,6 +84,30 @@
     }
   });
 
-  void loadSummary();
-  window.setInterval(() => { void loadSummary(); }, 15000);
+  // The landing form stays in the DOM even when the app is showing another page.
+  let nearForm = !("IntersectionObserver" in window);
+  let timer;
+  function syncPolling() {
+    const visible = nearForm && !document.hidden && form.getClientRects().length > 0;
+    if (!visible) {
+      window.clearInterval(timer);
+      timer = undefined;
+    } else if (timer === undefined) {
+      void loadSummary();
+      timer = window.setInterval(syncSummary, 15000);
+    }
+  }
+  function syncSummary() {
+    if (document.hidden || !form.getClientRects().length) syncPolling();
+    else void loadSummary();
+  }
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(entries => {
+      nearForm = entries[entries.length - 1].isIntersecting;
+      syncPolling();
+    }, { rootMargin: "300px" }).observe(form);
+  } else {
+    syncPolling();
+  }
+  document.addEventListener("visibilitychange", syncPolling);
 })();

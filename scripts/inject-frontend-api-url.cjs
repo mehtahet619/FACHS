@@ -129,9 +129,8 @@ function replaceRequired(source, pattern, replacement) {
 }
 const routeSetup = '<script>window.FACHS_FULL_APP = location.pathname !== "/" || new URLSearchParams(location.search).has("invite"); try { window.FACHS_FULL_APP = window.FACHS_FULL_APP || sessionStorage.getItem("fitos_open_rewards_after_invite") === "1"; } catch { /* Keep the URL-based route decision when storage is unavailable. */ }</script>';
 html = replaceRequired(html, /<link rel="stylesheet" href="styles\.css[^"]*" \/>/, tag => routeSetup + "\n" + tag);
-html = replaceRequired(html, /<link rel="stylesheet" href="https:\/\/unpkg\.com\/leaflet@1\.9\.4\/dist\/leaflet\.css"[^>]*\/>/, "");
 html = replaceRequired(html, /<link rel="stylesheet" href="food-tracker\.css[^"]*" \/>/, "");
-const conditionalCss = '<script>if (window.FACHS_FULL_APP) { for (const item of [{href:"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",integrity:"sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="},{href:"/food-tracker.css?v=fitos-food-ui-v3"}]) { const link=document.createElement("link"); link.rel="stylesheet"; link.href=item.href; if(item.integrity){link.integrity=item.integrity;link.crossOrigin="anonymous";} document.head.append(link); } }</script>';
+const conditionalCss = '<script>if (window.FACHS_FULL_APP) { const link=document.createElement("link"); link.rel="stylesheet"; link.href="/food-tracker.css?v=fitos-food-ui-v3"; document.head.append(link); }</script>';
 html = replaceRequired(html, /<script type="application\/ld\+json">/, conditionalCss + '\n<script type="application/ld+json">');
 
 // Separate protected-screen markup from the initial HTML response.
@@ -170,7 +169,7 @@ const oldEnd = html.indexOf("</body>", oldStart);
 if (oldStart < 0 || oldEnd <= oldStart) throw new Error("FACHS script boundaries changed");
 const oldScripts = html.slice(oldStart + scriptsMarker.length, oldEnd);
 const tags = [...oldScripts.matchAll(/<script src="([^"]+)"([^>]*)><\/script>/g)];
-if (tags.length !== 12 || oldScripts.replace(/<script src="([^"]+)"([^>]*)><\/script>/g, "").trim()) throw new Error("Unexpected FACHS script list");
+if (tags.length !== 11 || oldScripts.replace(/<script src="([^"]+)"([^>]*)><\/script>/g, "").trim()) throw new Error("Unexpected FACHS script list");
 const publicNames = new Set(["config.js", "analytics.js", "hourly-active-users.js", "api.js", "pricing-guesses.js"]);
 const common = tags.filter(tag => publicNames.has(tag[1].split("?")[0]));
 const full = tags.filter(tag => !publicNames.has(tag[1].split("?")[0]));

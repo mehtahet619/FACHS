@@ -478,7 +478,7 @@ function showScreen(id) {
     if (!data.authenticated) {
       Api.clearTokens(); AuthState.status = "UNAUTHENTICATED"; clearProtectedContent();
       if (["/verify-email", "/forgot-password", "/reset-password"].includes(normalizePath(location.pathname))) await routeCurrent();
-      else if (["/", "/help"].includes(normalizePath(location.pathname))) await routeCurrent();
+      else if (["/", "/help", "/register"].includes(normalizePath(location.pathname))) await routeCurrent();
       else navigate("/login", true);
       return;
     }
@@ -491,7 +491,8 @@ function showScreen(id) {
     if (e?.status === 401) Api.clearTokens();
     AuthState.status = "UNAUTHENTICATED"; AuthState.user = null; clearProtectedContent();
     if (isLandingRoute) { await routeCurrent(); return; }
-    navigate("/login", true);
+    if (normalizePath(location.pathname) === "/register") await routeCurrent();
+    else navigate("/login", true);
     const message = e?.status === 401
       ? "Your session has expired. Please sign in again."
       : "Couldn't check your session. Your sign-in is saved; retry the check or log in again.";
@@ -3128,6 +3129,7 @@ async function loadDiet() {
   // so the old duplicate food-discovery card is not inserted above the tracker.
   const host = $("diet-content");
   if (host) host.replaceChildren();
+  window.dispatchEvent(new CustomEvent("fitos:diet-opened"));
 }
 
 async function findHealthyFood() {
@@ -3307,14 +3309,50 @@ async function continueAfterGymAttendance() {
   }
 }
 
-function renderOsmPlacesMap(containerId, places) {
+// Map assets must never block sign-in or any screen that does not show a map.
+let mapAssets;
+function loadMapAssets() {
+  if (mapAssets) return mapAssets;
+  const style = document.createElement("link");
+  style.rel = "stylesheet";
+  style.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+  style.integrity = "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=";
+  const script = document.createElement("script");
+  script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+  script.integrity = "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=";
+  mapAssets = Promise.all([style, script].map(asset => new Promise((resolve, reject) => {
+    asset.crossOrigin = "anonymous";
+    asset.onload = resolve;
+    asset.onerror = reject;
+    document.head.append(asset);
+  }))).then(() => {
+    if (!window.L) throw new Error("Map unavailable");
+  }).catch(error => {
+    style.remove();
+    script.remove();
+    mapAssets = null;
+    throw error;
+  });
+  return mapAssets;
+}
+
+async function renderOsmPlacesMap(containerId, places) {
   const container = document.getElementById(containerId);
   if (!container) return;
   const valid = (places || []).filter((place) => Number.isFinite(Number(place.latitude)) && Number.isFinite(Number(place.longitude)));
-  if (!valid.length || !window.L) {
+  if (!valid.length) {
     container.innerHTML = '<div class="empty-state">Map coordinates are unavailable for these places.</div>';
     return;
   }
+  container.textContent = "Loading map…";
+  try {
+    await loadMapAssets();
+  } catch {
+    container.textContent = "Map unavailable. See nearby places below.";
+    return;
+  }
+  if (document.getElementById(containerId) !== container) return;
+  container.replaceChildren();
   window.__fitosOsmMaps = window.__fitosOsmMaps || {};
   if (window.__fitosOsmMaps[containerId]) window.__fitosOsmMaps[containerId].remove();
   const first = valid[0];
