@@ -22,6 +22,19 @@ function open(route: string, authenticated = false) {
   return { document: dom.window.document, get, load };
 }
 
+it("connects the visible account and profile field names to their inputs and selects", () => {
+  const { document } = open("/register");
+  const fields = document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+    ".auth-wrap .field input, #screen-onboarding .field input, #screen-onboarding .field select",
+  );
+  expect(fields.length).toBeGreaterThan(0);
+  for (const field of fields) {
+    const label = field.closest(".field")!.querySelector("label");
+    expect(label?.control, field.id).toBe(field);
+    expect(label?.textContent?.trim(), field.id).toBeTruthy();
+  }
+});
+
 it.each(["/login", "/register"])("keeps a guest on %s with no profile or map requests", async route => {
   const { document, get, load } = open(route);
   load("app.js");

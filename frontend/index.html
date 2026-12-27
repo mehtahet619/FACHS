@@ -468,15 +468,15 @@
       <p id="auth-invite-note" class="banner banner-info" hidden>Sign in or create an account to join your friend’s leaderboard.</p>
       <div id="auth-banner"></div>
       <div class="field">
-        <label id="auth-name-label" hidden>Name</label>
+        <label id="auth-name-label" hidden for="auth-name">Name</label>
         <input id="auth-name" type="text" autocomplete="name" placeholder="Your name" hidden />
       </div>
       <div class="field">
-        <label>Email</label>
+        <label for="auth-email">Email</label>
         <input id="auth-email" type="email" placeholder="you@example.com" />
       </div>
       <div class="field">
-        <label>Password</label>
+        <label for="auth-password">Password</label>
         <input id="auth-password" type="password" placeholder="••••••••" />
       </div>
       <button class="btn btn-primary" id="auth-submit" disabled>Log in</button>
@@ -488,7 +488,7 @@
 
   <div id="screen-verify-email" class="screen">
     <div class="auth-wrap"><div class="header"><h1>Verify your email</h1><p>We sent a 6-digit verification code to <span id="verify-email-masked"></span></p><button class="link-btn" id="verify-back" type="button">Wrong email? Change it</button></div>
-      <div id="verify-banner"></div><div class="field"><label>Verification code</label><input id="verify-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" /></div>
+      <div id="verify-banner"></div><div class="field"><label for="verify-otp">Verification code</label><input id="verify-otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" /></div>
       <button class="btn btn-primary" id="verify-submit">Verify Email</button><button class="link-btn" id="verify-resend" type="button">Resend code</button><p id="verify-countdown" class="muted"></p><p class="muted">Check your spam folder.</p>
     </div>
   </div>
@@ -504,8 +504,8 @@
     </div>
   </div>
 
-  <div id="screen-forgot-password" class="screen"><div class="auth-wrap"><div class="header"><h1>Reset your password</h1><p>We’ll email you a one-time reset code.</p></div><div id="forgot-banner"></div><div class="field"><label>Email</label><input id="forgot-email" type="email" autocomplete="email" /></div><button class="btn btn-primary" id="forgot-submit">Send reset code</button><button class="link-btn" id="forgot-back">Back to login</button></div></div>
-  <div id="screen-reset-password" class="screen"><div class="auth-wrap"><div class="header"><h1>Choose a new password</h1></div><div id="reset-banner"></div><div class="field"><label>6-digit reset code</label><input id="reset-otp" inputmode="numeric" maxlength="6" /></div><div class="field"><label>New password</label><input id="reset-password" type="password" autocomplete="new-password" /></div><button class="btn btn-primary" id="reset-submit">Reset password</button></div></div>
+  <div id="screen-forgot-password" class="screen"><div class="auth-wrap"><div class="header"><h1>Reset your password</h1><p>We’ll email you a one-time reset code.</p></div><div id="forgot-banner"></div><div class="field"><label for="forgot-email">Email</label><input id="forgot-email" type="email" autocomplete="email" /></div><button class="btn btn-primary" id="forgot-submit">Send reset code</button><button class="link-btn" id="forgot-back">Back to login</button></div></div>
+  <div id="screen-reset-password" class="screen"><div class="auth-wrap"><div class="header"><h1>Choose a new password</h1></div><div id="reset-banner"></div><div class="field"><label for="reset-otp">6-digit reset code</label><input id="reset-otp" inputmode="numeric" maxlength="6" /></div><div class="field"><label for="reset-password">New password</label><input id="reset-password" type="password" autocomplete="new-password" /></div><button class="btn btn-primary" id="reset-submit">Reset password</button></div></div>
 
   <!-- ============ ONBOARDING SCREEN ============ -->
   <div id="screen-onboarding" class="screen">
@@ -522,21 +522,21 @@
       <button class="btn btn-outline" data-logout type="button">Log out</button>
     </div>
     <div class="card">
-      <div class="field"><label>Name</label><input id="ob-name" placeholder="Het" /></div>
+      <div class="field"><label for="ob-name">Name</label><input id="ob-name" placeholder="Het" /></div>
       <div class="card-grid-2">
-        <div class="field"><label>Age</label><input id="ob-age" type="number" placeholder="24" /></div>
-        <div class="field"><label>Gender</label>
+        <div class="field"><label for="ob-age">Age</label><input id="ob-age" type="number" placeholder="24" /></div>
+        <div class="field"><label for="ob-gender">Gender</label>
           <select id="ob-gender"><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select>
         </div>
       </div>
       <div class="card-grid-2">
-        <div class="field"><label>Height (cm)</label><input id="ob-height" type="number" placeholder="175" /></div>
-        <div class="field"><label>Weight (kg)</label><input id="ob-weight" type="number" placeholder="72" /></div>
+        <div class="field"><label for="ob-height">Height (cm)</label><input id="ob-height" type="number" placeholder="175" /></div>
+        <div class="field"><label for="ob-weight">Weight (kg)</label><input id="ob-weight" type="number" placeholder="72" /></div>
       </div>
-      <div class="field"><label>Fitness level</label>
+      <div class="field"><label for="ob-level">Fitness level</label>
         <select id="ob-level"><option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option></select>
       </div>
-      <div class="field"><label>Primary goal</label>
+      <div class="field"><label for="ob-goal">Primary goal</label>
         <select id="ob-goal">
           <option value="muscle_gain">Muscle gain</option>
           <option value="fat_loss">Weight loss</option>
@@ -547,8 +547,8 @@
         </select>
       </div>
       <div class="card-grid-2">
-        <div class="field"><label>Days / week</label><input id="ob-days" type="number" placeholder="4" /></div>
-        <div class="field"><label>Time available per workout</label>
+        <div class="field"><label for="ob-days">Days / week</label><input id="ob-days" type="number" placeholder="4" /></div>
+        <div class="field"><label for="ob-session-minutes">Time available per workout</label>
           <select id="ob-session-minutes">
             <option value="30">30 minutes · Busy schedule</option>
             <option value="45">45 minutes</option>
@@ -557,7 +557,7 @@
           </select>
         </div>
       </div>
-      <div class="field"><label>Dietary preference</label>
+      <div class="field"><label for="ob-diet">Dietary preference</label>
         <select id="ob-diet">
           <option value="vegetarian">Vegetarian</option>
           <option value="vegan">Vegan</option>
@@ -565,8 +565,8 @@
           <option value="eggetarian">Eggetarian</option>
         </select>
       </div>
-      <div class="field"><label>Daily food budget (₹)</label><input id="ob-budget" type="number" placeholder="300" /></div>
-      <div class="field"><label>Allergies (comma separated, optional)</label><input id="ob-allergies" placeholder="peanut, dairy" /></div>
+      <div class="field"><label for="ob-budget">Daily food budget (₹)</label><input id="ob-budget" type="number" placeholder="300" /></div>
+      <div class="field"><label for="ob-allergies">Allergies (comma separated, optional)</label><input id="ob-allergies" placeholder="peanut, dairy" /></div>
     </div>
     <div class="card">
       <div class="card-label"> What equipment do you have?</div>
