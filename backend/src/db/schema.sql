@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS UserProfile (
   primaryGoal TEXT NOT NULL,
   daysPerWeek INTEGER NOT NULL,
   sessionMinutes INTEGER NOT NULL,
+  preferences TEXT,
+  meals INTEGER,
   dietaryPref TEXT NOT NULL,
   allergies TEXT NOT NULL DEFAULT '',
   foodLikes TEXT NOT NULL DEFAULT '',

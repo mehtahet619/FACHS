@@ -1,3 +1,4 @@
+import { trainingPlan, allowsMovement, allowsEquipment, rankMovement, tunePrescription, type TrainingPlan } from "./personalization";
 import { createHash } from "node:crypto";
 import type { DatabaseLike } from "../../db/types";
 import { canonicalMuscleKey } from "./muscleTaxonomy";
@@ -218,7 +219,8 @@ export async function ensureExerciseRows(
 export async function suggestNextWeight(
   database: DatabaseLike,
   userId: string,
-  exerciseId: string
+  exerciseId: string,
+  targetCeiling?: number,
 ): Promise<number | null> {
   const history = await database.all<{ weightKg: number | null; reps: number | null }>(
     `SELECT weightKg, reps FROM WorkoutHistory WHERE userId = ? AND exerciseId = ? ORDER BY recordedAt DESC LIMIT 5`,
@@ -234,7 +236,7 @@ export async function suggestNextWeight(
     `SELECT repRangeHigh FROM Exercise WHERE id = ?`,
     exerciseId
   );
-  const repCeiling = exercise?.repRangeHigh ?? 12;
+  const repCeiling = targetCeiling ?? exercise?.repRangeHigh ?? 12;
   const hitCeiling = history.every((h) => (h.reps ?? 0) >= repCeiling);
 
   if (hitCeiling) {
@@ -255,7 +257,7 @@ export async function generateWorkout(
   userId: string,
   focus: string,
   durationMin: number,
-  options?: { lockToMuscles?: string[]; equipmentMode?: EquipmentMode; scannedEquipmentIds?: string[]; userEquipmentIds?: string[]; excludedExerciseNames?: string[]; excludedExerciseFamilyKeys?: string[]; selectionSeed?: string }
+  options?: { plan?: TrainingPlan; lockToMuscles?: string[]; equipmentMode?: EquipmentMode; scannedEquipmentIds?: string[]; userEquipmentIds?: string[]; excludedExerciseNames?: string[]; excludedExerciseFamilyKeys?: string[]; selectionSeed?: string }
 ): Promise<{ focus: string; exercises: GeneratedExercise[]; requestedExerciseCount: number; availableExerciseCount: number; limitedByDataset: boolean }> {
   const unitMuscles = options?.lockToMuscles?.length ? options.lockToMuscles : musclesForFocus(focus);
   const equipmentMode = options?.equipmentMode ?? "USER_EQUIPMENT";
@@ -271,15 +273,27 @@ export async function generateWorkout(
 
 
   const requestedCount = exerciseCountForDuration(durationMin);
+  const plan = options?.plan ?? trainingPlan({});
+  const empty = { focus, exercises: [], requestedExerciseCount: requestedCount, availableExerciseCount: 0, limitedByDataset: true };
+  if (plan.avoid.has("hold")) return empty;
+  const preferHistory = ["new", "familiar"].includes(plan.choices?.variety ?? "");
+  const history = preferHistory ? await database.all<{ name: string }>(
+    `SELECT e.name FROM WorkoutHistory h JOIN Exercise e ON e.id=h.exerciseId WHERE h.userId=? ORDER BY h.recordedAt DESC LIMIT 100`, userId) : [];
+  const recent = new Set(history.map(r => normalizeExerciseValue(r.name)));
+  const rank = (row: Parameters<typeof rankMovement>[1]) => rankMovement(plan, row, recent);
   const recoverySnapshot = await loadRecovery(database, userId);
   const hasRecoveryData = Object.values(recoverySnapshot).some(m => m.readiness !== null);
-  const candidateCount = hasRecoveryData ? requestedCount + 2 : requestedCount;
+  const candidateCount = requestedCount + (hasRecoveryData || plan.choices ? 2 : 0);
   const fallbackEquipment = await getFallbackEquipment(database, equipmentMode, availableEquipmentIds);
-  let aiExercises = await getAiExerciseFallback({
+  const allowedEquipment = fallbackEquipment.filter(eq => allowsEquipment(plan, eq.name));
+  // Keep sensitive constraints local. For protected areas and clinician limits,
+  // select catalogued movements with known anatomy instead of model guesses.
+  const useCatalogue = plan.choices?.protect.length || plan.choices?.restrictions.length;
+  const aiExercises = useCatalogue ? [] : await getAiExerciseFallback({
     targetMuscles: unitMuscles,
     sessionDurationMinutes: durationMin,
     count: candidateCount,
-    equipment: fallbackEquipment,
+    equipment: allowedEquipment,
     excludedExerciseNames: options?.excludedExerciseNames,
     excludedFamilyKeys: options?.excludedExerciseFamilyKeys,
   });
@@ -291,6 +305,7 @@ export async function generateWorkout(
   const seenMovementFamilies = new Set<string>();
   const seenExerciseNames = new Set<string>();
   let selectedExercises = aiExercises.filter((exercise) => {
+    if (!allowsMovement(plan, exercise)) return false;
     const nameKey = normalizeExerciseValue(exercise.exercise);
     const familyKey = normalizeExerciseValue(exerciseFamilyKey(exercise.exercise));
     if (!nameKey || !familyKey || seenExerciseNames.has(nameKey) || seenMovementFamilies.has(familyKey)) return false;
@@ -299,8 +314,9 @@ export async function generateWorkout(
     return true;
   });
 
-  if (selectedExercises.length < requestedCount) {
-    const missingCount = requestedCount - selectedExercises.length;
+  const poolSize = preferHistory && recent.size ? candidateCount + requestedCount : requestedCount;
+  if (selectedExercises.length < poolSize) {
+    const missingCount = poolSize - selectedExercises.length;
     console.warn(
       `[workouts] AI supplied ${selectedExercises.length}/${requestedCount} unique movement patterns; filling ${missingCount} slot(s) from the trusted catalogue.`
     );
@@ -308,6 +324,7 @@ export async function generateWorkout(
       targetMuscles: unitMuscles,
       sessionDurationMinutes: durationMin,
       requestedCount: missingCount,
+      allow: row => allowsMovement(plan, row), rank,
       equipmentMode,
       availableEquipment: fallbackEquipment.flatMap((item) => [item.name, ...item.aliases]),
       excludedExerciseNames: [
@@ -342,34 +359,43 @@ export async function generateWorkout(
         repRangeLow: 8,
         repRangeHigh: 12,
       });
-      if (selectedExercises.length >= requestedCount) break;
+      if (selectedExercises.length >= poolSize) break;
     }
   }
 
-  const knownAnatomy = hasRecoveryData ? await database.all<{ name: string; secondaryMuscles: string | null }>(`SELECT name, secondaryMuscles FROM Exercise`) : [];
+  const knownAnatomy = hasRecoveryData || plan.choices?.protect.length ? await database.all<{ name: string; secondaryMuscles: string | null }>(`SELECT name, secondaryMuscles FROM Exercise`) : [];
   const secondaryByName = new Map(knownAnatomy.map(row => [normalizeExerciseValue(row.name), row.secondaryMuscles]));
   selectedExercises = selectedExercises.map(exercise => ({ ...exercise,
     secondaryMuscles: secondaryByName.has(normalizeExerciseValue(exercise.exercise))
       ? (secondaryByName.get(normalizeExerciseValue(exercise.exercise)) ?? "").split(",").map(s => s.trim()).filter(Boolean)
       : exercise.secondaryMuscles,
   }));
-  selectedExercises = selectRecoveryCandidates(selectedExercises, requestedCount, recoverySnapshot);
-  if (selectedExercises.length !== requestedCount) {
-    throw new Error(
-      `FACHS could only find ${selectedExercises.length} unique compatible exercises; ${requestedCount} were requested. Add more exercises or equipment to your catalogue.`
-    );
+  // Retain muscle coverage when ranking, then let recovery choose within each group.
+  const eligible = selectedExercises.filter(row => allowsMovement(plan, row));
+  const pool = [...eligible].sort((a, b) => rank(b) - rank(a));
+  const ordered: RecommendedExercise[] = [];
+  for (const row of eligible) {
+    const index = pool.findIndex(candidate => normalizeExerciseValue(candidate.primaryMuscle) === normalizeExerciseValue(row.primaryMuscle));
+    if (index >= 0) ordered.push(...pool.splice(index, 1));
   }
+  selectedExercises = selectRecoveryCandidates(ordered, requestedCount, recoverySnapshot);
+  if (!selectedExercises.length) return empty;
   const exerciseIds = await ensureExerciseRows(database, selectedExercises);
   const generated = await Promise.all(selectedExercises.map(async (exercise): Promise<GeneratedExercise> => {
     const exerciseRecord = exerciseIds.get(exercise.sourceIndex);
     if (!exerciseRecord) throw new Error(`No database exercise record was created for AI exercise ${exercise.exercise}.`);
     const knownSecondary = secondaryByName.get(normalizeExerciseValue(exercise.exercise));
     const recovery = recoveryAdvice(recoverySnapshot, exercise.primaryMuscle, secondaryByName.has(normalizeExerciseValue(exercise.exercise)) ? (knownSecondary ?? "").split(",").map(s => s.trim()).filter(Boolean) : exercise.secondaryMuscles);
-    const prescription = adjustPrescription({
+    const tuned = tunePrescription(plan, {
       sets: exercise.sets ?? exerciseRecord.sets,
       repRangeLow: exercise.repRangeLow ?? exerciseRecord.repRangeLow,
       repRangeHigh: exercise.repRangeHigh ?? exerciseRecord.repRangeHigh,
-      suggestedWeightKg: await suggestNextWeight(database, userId, exerciseRecord.id),
+      suggestedWeightKg: null,
+    });
+    const prescription = adjustPrescription({
+      ...tuned,
+      suggestedWeightKg: plan.easy || plan.beginner ? null :
+        await suggestNextWeight(database, userId, exerciseRecord.id, tuned.repRangeHigh),
     }, recovery);
     return {
       exerciseId: exerciseRecord.id,
@@ -391,6 +417,6 @@ export async function generateWorkout(
     exercises: generated,
     requestedExerciseCount: requestedCount,
     availableExerciseCount: selectedExercises.length,
-    limitedByDataset: false,
+    limitedByDataset: selectedExercises.length < requestedCount,
   };
 }

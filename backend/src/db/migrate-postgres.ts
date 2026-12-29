@@ -25,6 +25,8 @@ async function main() {
   await database.exec(`CREATE INDEX IF NOT EXISTS idx_workout_user_cycle_step ON Workout(userId, planStepIndex)`);
 
   await database.exec(schema);
+  await database.exec(`ALTER TABLE UserProfile ADD COLUMN IF NOT EXISTS preferences TEXT`);
+  await database.exec(`ALTER TABLE UserProfile ADD COLUMN IF NOT EXISTS meals INTEGER`);
   await database.exec(`CREATE INDEX IF NOT EXISTS idx_workout_cycle_step_context ON Workout(userId, cycleId, planStepIndex)`);
 
   await database.exec(`UPDATE Workout SET cycleId = (SELECT cycleId FROM WorkoutPlanState WHERE WorkoutPlanState.activeWorkoutId = Workout.id) WHERE cycleId IS NULL AND EXISTS (SELECT 1 FROM WorkoutPlanState WHERE WorkoutPlanState.activeWorkoutId = Workout.id)`);

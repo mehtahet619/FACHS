@@ -4,6 +4,7 @@ import '../posthog/posthog.dart';
 import '../theme/app_theme.dart';
 import 'equipment_scan_screen.dart';
 import '../widgets/bottle_shooting_game.dart';
+import 'training_choices.dart';
 
 enum _Attendance { checking, missing, confirmed, unavailable }
 
@@ -133,14 +134,25 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
 
   Future<void> _generate({List<String>? scannedEquipment}) async {
     if (!_checkedIn || _generating || !widget.active) return;
+    final checkIn = await askReadiness(context);
+    if (!mounted || checkIn == null || !_checkedIn || !widget.active || _generating) return;
     setState(() {
       _generating = true;
       _showBottleGame = true;
     });
     try {
-      await ApiClient.instance.post("/workouts/generate", scannedEquipment == null
-          ? {"equipmentMode": "FULL_GYM"}
-          : {"equipmentMode": "SCANNED", "detectedEquipmentNames": scannedEquipment});
+      final result = await ApiClient.instance.post("/workouts/generate", {
+        "checkIn": checkIn,
+        "equipmentMode": scannedEquipment == null ? "FULL_GYM" : "SCANNED",
+        if (scannedEquipment != null) "detectedEquipmentNames": scannedEquipment,
+      });
+      if (!mounted) return;
+      _bannerIsError = false;
+      _banner = result["workout"]?["lighterSession"] == true
+          ? "Lighter session today. Choose a comfortable weight."
+          : result["workout"]?["limitedByPreferences"] == true
+              ? "A shorter session to respect your movement preferences."
+              : null;
       _pendingScan = null;
       capturePostHogEvent(
         'workout_generated',

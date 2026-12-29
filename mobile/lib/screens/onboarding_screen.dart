@@ -3,185 +3,409 @@ import '../api/api_client.dart';
 import '../posthog/posthog.dart';
 import '../theme/app_theme.dart';
 import 'home_shell.dart';
-import 'equipment_scan_screen.dart';
+import 'training_choices.dart';
 
 class OnboardingScreen extends StatefulWidget {
-  const OnboardingScreen({super.key});
+  final String name;
+  final Map<String, dynamic>? profile;
+  const OnboardingScreen({super.key, this.name = '', this.profile});
+
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  final _name = TextEditingController();
-  final _age = TextEditingController();
-  final _height = TextEditingController();
-  final _weight = TextEditingController();
-  final _days = TextEditingController();
-  final _budget = TextEditingController();
-  final _allergies = TextEditingController();
-
-  String _gender = "male";
-  String _level = "intermediate";
-  String _goal = "muscle_gain";
-  String _diet = "vegetarian";
-
-  List<dynamic> _equipmentList = [];
-  final Set<String> _selected = {};
-  bool _loadingEquipment = true;
-  bool _submitting = false;
+  final _scroll = ScrollController();
+  final _fields = <String, TextEditingController>{};
+  final _single = <String, String?>{};
+  final _multi = <String, Set<String>>{};
+  bool _saving = false;
+  int _step = 0;
   String? _error;
+
+  static const _goals = {
+    'muscle_gain': ('Build muscle', Icons.fitness_center),
+    'strength': ('Get stronger', Icons.bolt_outlined),
+    'fat_loss': ('Lose fat', Icons.local_fire_department_outlined),
+    'body_recomposition': ('Lose fat & build muscle', Icons.sync),
+    'endurance': ('Build endurance', Icons.speed),
+    'general_fitness': ('Stay fit', Icons.monitor_heart_outlined),
+  };
+  static const _titles = [
+    'What’s your main goal?',
+    'A little about you',
+    'Find your pace',
+    'What feels comfortable?'
+  ];
+  static const _hints = [
+    'Pick what matters most to you.',
+    'Measurements help estimate nutrition targets. You choose which movements to skip.',
+    'We’ll use this to set your starting effort.',
+    'Open only what matters to you. You can edit these choices anytime.'
+  ];
 
   @override
   void initState() {
     super.initState();
-    _loadEquipment();
-  }
-
-  Future<void> _loadEquipment() async {
-    try {
-      final list = await ApiClient.instance.get("/equipment");
-      setState(() {
-        _equipmentList = list;
-        _loadingEquipment = false;
-      });
-    } catch (_) {
-      setState(() => _loadingEquipment = false);
-    }
-  }
-
-  Future<void> _openScan() async {
-    final detected = await Navigator.of(context).push<List<String>>(
-      MaterialPageRoute(builder: (_) => const EquipmentScanScreen()),
-    );
-    if (detected != null && detected.isNotEmpty) {
-      setState(() => _selected.addAll(detected));
-    }
-  }
-
-  Future<void> _submit() async {
-    if (_name.text.trim().isEmpty || _age.text.isEmpty || _height.text.isEmpty || _weight.text.isEmpty || _days.text.isEmpty) {
-      setState(() => _error = "Please fill in all fields.");
-      return;
-    }
-    setState(() {
-      _submitting = true;
-      _error = null;
+    final p = widget.profile ?? {};
+    final pref = p['preferences'] as Map? ?? {};
+    final initial = {
+      'name': p['name'] ?? widget.name,
+      'age': p['age'],
+      'heightCm': p['heightCm'],
+      'weightKg': p['weightKg'],
+      'targetWeightKg': pref['targetWeightKg'],
+      'daysPerWeek': p['daysPerWeek'] ?? 3,
+      'sessionMinutes': p['sessionMinutes'] ?? 60,
+      'dailyBudget': p['dailyBudget'],
+    };
+    initial.forEach((key, value) =>
+        _fields[key] = TextEditingController(text: value?.toString() ?? ''));
+    _single.addAll({
+      'primaryGoal': p['primaryGoal'],
+      'gender': p['gender'],
+      'challenge': pref['challenge'] ?? 'auto',
+      'activity': pref['activity'],
+      'experience': pref['experience'],
+      'floor': pref['floor'] ?? 'any',
+      'variety': pref['variety'] ?? 'any'
     });
-    try {
-      await ApiClient.instance.put("/user/profile", {
-        "name": _name.text.trim(),
-        "age": int.parse(_age.text),
-        "gender": _gender,
-        "heightCm": double.parse(_height.text),
-        "weightKg": double.parse(_weight.text),
-        "fitnessLevel": _level,
-        "primaryGoal": _goal,
-        "daysPerWeek": int.parse(_days.text),
-        "dietaryPref": _diet,
-        "allergies": _allergies.text.split(",").map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
-        "foodLikes": [],
-        "dailyBudget": double.tryParse(_budget.text) ?? 0,
-      });
-      await ApiClient.instance.post("/equipment/user/equipment", {"equipmentNames": _selected.toList()});
-      capturePostHogEvent(
-        'onboarding_completed',
-        properties: {'equipment_count': _selected.length},
-      );
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeShell()));
-    } on ApiException catch (e) {
-      setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _submitting = false);
+    for (final key in ['avoid', 'protect', 'restrictions', 'equipment']) {
+      _multi[key] = Set<String>.from(pref[key] ?? []);
     }
-  }
-
-  Widget _dropdown(String label, String value, List<String> options, ValueChanged<String?> onChanged) {
-    return DropdownButtonFormField<String>(
-      value: value,
-      decoration: InputDecoration(labelText: label),
-      items: options.map((o) => DropdownMenuItem(value: o, child: Text(o))).toList(),
-      onChanged: onChanged,
-    );
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("Set up your plan")),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 100),
-          children: [
-            Text("This tunes your workouts, nutrition targets, and equipment matching.", style: Theme.of(context).textTheme.bodyMedium),
-            const SizedBox(height: 16),
-            if (_error != null) InfoBanner.error(_error!),
-            AppCard(
-              child: Column(
-                children: [
-                  TextField(controller: _name, decoration: const InputDecoration(labelText: "Name")),
-                  const SizedBox(height: 12),
-                  Row(children: [
-                    Expanded(child: TextField(controller: _age, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: "Age"))),
-                    const SizedBox(width: 12),
-                    Expanded(child: _dropdown("Gender", _gender, const ["male", "female", "other"], (v) => setState(() => _gender = v!))),
-                  ]),
-                  const SizedBox(height: 12),
-                  Row(children: [
-                    Expanded(child: TextField(controller: _height, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: "Height (cm)"))),
-                    const SizedBox(width: 12),
-                    Expanded(child: TextField(controller: _weight, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: "Weight (kg)"))),
-                  ]),
-                  const SizedBox(height: 12),
-                  _dropdown("Fitness level", _level, const ["beginner", "intermediate", "advanced"], (v) => setState(() => _level = v!)),
-                  const SizedBox(height: 12),
-                  _dropdown("Primary goal", _goal, const ["muscle_gain", "fat_loss", "body_recomposition", "strength", "general_fitness", "endurance"], (v) => setState(() => _goal = v!)),
-                  const SizedBox(height: 12),
-                  Row(children: [
-                    Expanded(child: TextField(controller: _days, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: "Days / week"))),
-                  ]),
-                  const SizedBox(height: 12),
-                  _dropdown("Dietary preference", _diet, const ["vegetarian", "vegan", "non_vegetarian", "eggetarian"], (v) => setState(() => _diet = v!)),
-                  const SizedBox(height: 12),
-                  TextField(controller: _budget, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: "Daily food budget (₹)")),
-                  const SizedBox(height: 12),
-                  TextField(controller: _allergies, decoration: const InputDecoration(labelText: "Allergies (comma separated, optional)")),
-                ],
-              ),
-            ),
-            AppCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(" What equipment do you have?", style: TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 10),
-                  OutlineButton(label: " Scan with camera instead", onPressed: _openScan),
-                  const SizedBox(height: 12),
-                  _loadingEquipment
-                      ? const Center(child: CircularProgressIndicator())
-                      : Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: _equipmentList.map<Widget>((eq) {
-                            final name = eq["name"] as String;
-                            final active = _selected.contains(name);
-                            return FilterChip(
-                              label: Text(name),
-                              selected: active,
-                              selectedColor: AppColors.mint,
-                              backgroundColor: Colors.white,
-                              side: const BorderSide(color: AppColors.border),
-                              onSelected: (v) => setState(() => v ? _selected.add(name) : _selected.remove(name)),
-                            );
-                          }).toList(),
-                        ),
-                ],
-              ),
-            ),
-            MintButton(label: "Save & continue", loading: _submitting, onPressed: _submit),
-          ],
-        ),
-      ),
-    );
+  void dispose() {
+    for (final c in _fields.values) {
+      c.dispose();
+    }
+    _scroll.dispose();
+    super.dispose();
   }
+
+  Widget _field(String key, String label) => Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: TextField(
+          controller: _fields[key],
+          keyboardType: key == 'name'
+              ? TextInputType.name
+              : const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(labelText: label)));
+  Widget _pair(Widget left, Widget right) => Row(children: [
+        Expanded(child: left),
+        const SizedBox(width: 10),
+        Expanded(child: right)
+      ]);
+  Widget _choose(String key, String title, Map<String, String> options) =>
+      Choices(
+          title,
+          options,
+          _multi[key] ?? _single[key],
+          (value) => setState(() {
+                _error = null;
+                final set = _multi[key];
+                if (set == null) {
+                  _single[key] = value;
+                } else if (!set.add(value)) {
+                  set.remove(value);
+                }
+              }));
+  Widget _expand(String title, List<Widget> children) => ExpansionTile(
+      key: PageStorageKey(title),
+      title: Text(title,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+      tilePadding: EdgeInsets.zero,
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: children);
+
+  List<Widget> _content() {
+    switch (_step) {
+      case 0:
+        return [
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final g in _goals.entries)
+              Semantics(
+                  selected: g.key == _single['primaryGoal'],
+                  button: true,
+                  child: Material(
+                      color: g.key == _single['primaryGoal']
+                          ? AppColors.mint
+                          : AppColors.card,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: const BorderSide(color: AppColors.border)),
+                      child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => setState(() {
+                                _single['primaryGoal'] = g.key;
+                                _error = null;
+                              }),
+                          child: Container(
+                              width:
+                                  (MediaQuery.sizeOf(context).width - 50) / 2,
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(g.value.$2, color: AppColors.ink),
+                                    const SizedBox(height: 16),
+                                    Text(g.value.$1,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold)),
+                                  ])))))
+          ])
+        ];
+      case 1:
+        return [
+          if (widget.profile != null || widget.name.trim().isEmpty)
+            _field('name', 'Name'),
+          _choose('gender', 'Gender', const {
+            'female': 'Female',
+            'male': 'Male',
+            'non_binary': 'Non-binary',
+            'other': 'Other',
+            'prefer_not_to_say': 'Prefer not to say'
+          }),
+          _pair(_field('age', 'Age'), _field('heightCm', 'Height (cm)')),
+          _pair(_field('weightKg', 'Weight (kg)'),
+              _field('targetWeightKg', 'Target kg (optional)')),
+        ];
+      case 2:
+        return [
+          _choose('activity', 'How active are you outside the gym?', const {
+            'sedentary': 'Mostly sitting',
+            'light': 'Lightly active',
+            'moderate': 'Often moving',
+            'very_active': 'Very active'
+          }),
+          _choose('experience', 'How long have you been training?', const {
+            'new': 'Just starting',
+            'under_3m': 'Under 3 months',
+            '3_6m': '3–6 months',
+            '6_12m': '6–12 months',
+            '1_3y': '1–3 years',
+            '3y_plus': '3+ years'
+          }),
+          _choose('challenge', 'How hard should workouts feel?', const {
+            'easy': 'Easy',
+            'moderate': 'Moderate',
+            'challenging': 'Challenging',
+            'auto': 'Let FACHS decide'
+          }),
+        ];
+      default:
+        return [
+          _expand('Areas to protect', [
+            _choose('protect', 'Where do you need extra care?', const {
+              'knees': 'Knees',
+              'shoulders': 'Shoulders',
+              'lower_back': 'Lower back',
+              'neck': 'Neck',
+              'wrists': 'Wrists',
+              'elbows': 'Elbows',
+              'hips': 'Hips',
+              'ankles': 'Ankles'
+            })
+          ]),
+          _expand('Movements to leave out', [
+            _choose('avoid', 'Choose any you’d rather skip', const {
+              'jumping': 'Jumping',
+              'running': 'Running',
+              'deep_squats': 'Deep squats',
+              'overhead': 'Overhead lifts',
+              'heavy': 'Heavy lifting',
+              'hip_thrusts': 'Hip thrusts & bridges',
+              'hip_machines': 'Hip abduction / adduction',
+              'lunges': 'Lunges',
+              'prone': 'Face-down positions',
+              'deadlifts': 'Deadlifts',
+              'bending': 'Bending forward',
+              'kneeling': 'Kneeling'
+            })
+          ]),
+          _expand('Professional restrictions', [
+            _choose('restrictions', 'Which limits were you given?', const {
+              'low_impact': 'Low impact only',
+              'light_load': 'Light loads only',
+              'no_twisting': 'No twisting',
+              'no_spinal_load': 'No spinal loading',
+              'no_overhead': 'No overhead lifts',
+              'hold': 'Other or pause training'
+            }),
+            const Text(
+                'Follow your clinician’s guidance. If a restriction isn’t listed, choose Other to pause generation until you update it.')
+          ]),
+          _expand('Equipment & preferences (optional)', [
+            _choose('equipment',
+                'Only use these types, or leave blank for any', const {
+              'machines': 'Machines',
+              'dumbbells': 'Dumbbells',
+              'barbells': 'Barbells',
+              'cables': 'Cables',
+              'kettlebells': 'Kettlebells',
+              'bodyweight': 'Bodyweight',
+              'bands': 'Bands'
+            }),
+            _choose('floor', 'Comfortable with floor exercises?', const {
+              'yes': 'Yes',
+              'sometimes': 'Sometimes',
+              'no': 'No',
+              'any': 'No preference'
+            }),
+            _choose('variety', 'Exercise variety', const {
+              'familiar': 'Familiar',
+              'balanced': 'Balanced',
+              'new': 'More variety',
+              'any': 'No preference'
+            })
+          ]),
+          _expand('Schedule & budget (optional)', [
+            _pair(_field('daysPerWeek', 'Days per week'),
+                _field('sessionMinutes', 'Session (min)')),
+            _field('dailyBudget', 'Daily food budget (₹)')
+          ]),
+        ];
+    }
+  }
+
+  void _showStep(int step) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _step = step;
+      _error = null;
+    });
+    _scroll.jumpTo(0);
+  }
+
+  Future<void> _advance() async {
+    if (_saving) return;
+    String input(String key) => _fields[key]!.text.trim();
+    double? number(String key) => double.tryParse(input(key));
+    bool valid(String key, num max, {int min = 1, bool integer = false}) {
+      final n = integer ? int.tryParse(input(key)) : number(key);
+      return n != null && n >= min && n <= max;
+    }
+
+    String? error;
+    if (_step == 0 && _single['primaryGoal'] == null) {
+      error = 'Pick a goal to continue.';
+    }
+    if (_step == 1 &&
+        (_single['gender'] == null ||
+            input('name').isEmpty ||
+            !valid('age', 120, integer: true) ||
+            !valid('heightCm', 300) ||
+            !valid('weightKg', 700) ||
+            input('targetWeightKg').isNotEmpty &&
+                !valid('targetWeightKg', 700))) {
+      error = 'Choose a gender option and check your measurements.';
+    }
+    if (_step == 2 &&
+        (_single['experience'] == null || _single['activity'] == null)) {
+      error = 'Choose your activity and experience.';
+    }
+    if (_step == 3 &&
+        (!valid('daysPerWeek', 7, integer: true) ||
+            !valid('sessionMinutes', 180, min: 15, integer: true) ||
+            input('dailyBudget').isNotEmpty &&
+                !valid('dailyBudget', double.maxFinite, min: 0))) {
+      error = 'Check your schedule (1–7 days, 15–180 minutes) and budget.';
+    }
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    if (_step < 3) {
+      _showStep(_step + 1);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final experience = _single['experience'];
+    try {
+      await ApiClient.instance.put('/user/profile', {
+        'name': input('name'),
+        'gender': _single['gender'],
+        'age': int.parse(input('age')),
+        'heightCm': number('heightCm'),
+        'weightKg': number('weightKg'),
+        'primaryGoal': _single['primaryGoal'],
+        'fitnessLevel': ['new', 'under_3m', '3_6m'].contains(experience)
+            ? 'beginner'
+            : experience == '3y_plus'
+                ? 'advanced'
+                : 'intermediate',
+        'daysPerWeek': int.parse(input('daysPerWeek')),
+        'sessionMinutes': int.parse(input('sessionMinutes')),
+        'dailyBudget': number('dailyBudget') ?? 0,
+        'preferences': {
+          'targetWeightKg': number('targetWeightKg'),
+          'experience': experience,
+          'activity': _single['activity'],
+          'challenge': _single['challenge'],
+          for (final field in ['variety', 'floor'])
+            if (_single[field] != 'any') field: _single[field],
+          for (final e in _multi.entries) e.key: e.value.toList()
+        }
+      });
+      if (!mounted) return;
+      if (widget.profile != null) {
+        Navigator.pop(context, true);
+        return;
+      }
+      capturePostHogEvent('onboarding_completed');
+      Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const HomeShell()));
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error =
+            e is ApiException ? e.message : 'Couldn’t save. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+      appBar: AppBar(title: Text('FACHS   ·   ${_step + 1} / 4')),
+      body: SafeArea(
+          child: Column(children: [
+        LinearProgressIndicator(
+            value: (_step + 1) / 4, color: AppColors.mintStrong),
+        Expanded(
+            child: ListView(
+                controller: _scroll,
+                padding: const EdgeInsets.all(20),
+                children: [
+              Text(_titles[_step],
+                  style: Theme.of(context).textTheme.headlineMedium),
+              const SizedBox(height: 8),
+              Text(_hints[_step]),
+              const SizedBox(height: 22),
+              ..._content(),
+            ])),
+        if (_error != null) InfoBanner.error(_error!),
+        Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              if (_step > 0)
+                IconButton(
+                    tooltip: 'Previous step',
+                    onPressed: _saving ? null : () => _showStep(_step - 1),
+                    icon: const Icon(Icons.arrow_back)),
+              Expanded(
+                  child: MintButton(
+                      label: _step < 3
+                          ? 'Continue'
+                          : widget.profile == null
+                              ? 'Start using FACHS'
+                              : 'Save changes',
+                      loading: _saving,
+                      onPressed: _advance))
+            ]))
+      ])));
 }

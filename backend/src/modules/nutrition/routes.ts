@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from "uuid";
 import { db, nowIso } from "../../db/client";
 import { requireAuth, AuthedRequest } from "../../common/auth";
 import { generateDailyMealPlan, generateMealPlanFromFoods, FoodRow } from "./nutritionEngine";
+import { matchesFoodChoices } from "../food/postWorkoutMeals";
 import { getMapsProvider } from "../../maps/provider";
 
 export const nutritionRouter = Router();
@@ -36,6 +37,7 @@ nutritionRouter.post("/generate", async (req: AuthedRequest, res) => {
     return res.status(400).json({ error: "Complete onboarding (PUT /user/profile) first" });
   }
 
+  if (!profile.dietaryPref) return res.status(409).json({ code: "FOOD_PREFERENCES_REQUIRED", error: "Choose your diet before generating meals." });
   const latitude = Number(req.body?.latitude);
   const longitude = Number(req.body?.longitude);
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
@@ -48,15 +50,15 @@ nutritionRouter.post("/generate", async (req: AuthedRequest, res) => {
     query: "healthy food",
   });
   const verifiedFoods = nearby.places.flatMap((place) =>
-    place.dishes.map((dish, index): FoodRow => ({
+    place.dishes.filter(d => d.inStock !== false && matchesFoodChoices(d, profile)).map((dish, index): FoodRow => ({
       id: uuidv4(),
       name: dish.name,
-      dietType: inferDietType(dish.name),
+      dietType: profile.dietaryPref === "jain" ? "jain" : dish.dietType ?? (dish.isVeg ? "vegetarian" : inferDietType(dish.name)),
       calories: dish.estCalories ?? 350,
       proteinG: dish.estProteinG ?? 10,
       carbsG: Math.max(0, Math.round((dish.estCalories ?? 350) * 0.12)),
       fatG: Math.max(0, Math.round((dish.estCalories ?? 350) * 0.03)),
-      allergens: "",
+      allergens: dish.allergens || "",
       estPriceInr: dish.estPriceInr,
       mealSlot: inferMealSlot(dish.name, index),
     }))
@@ -65,7 +67,7 @@ nutritionRouter.post("/generate", async (req: AuthedRequest, res) => {
   let nearbyFoods = verifiedFoods;
   if (verifiedFoods.length > 0) {
     dataSource = "verified-menu";
-  } else if (nearby.places.length > 0) {
+  } else if (nearby.places.length > 0 && !profile.allergies && profile.dietaryPref === "non_vegetarian") {
     dataSource = "restaurant-estimate";
     nearbyFoods = nearby.places.map((place, index): FoodRow => ({
       id: uuidv4(),
@@ -86,6 +88,7 @@ nutritionRouter.post("/generate", async (req: AuthedRequest, res) => {
   const plan = dataSource === "general-nutrition"
     ? await generateDailyMealPlan(db, {
         dietaryPref: profile.dietaryPref,
+        meals: profile.meals,
         allergies: (profile.allergies || "").split(",").filter(Boolean),
         dailyBudget: profile.dailyBudget,
         targets: {
@@ -97,6 +100,7 @@ nutritionRouter.post("/generate", async (req: AuthedRequest, res) => {
       })
     : generateMealPlanFromFoods(nearbyFoods, {
         dietaryPref: profile.dietaryPref,
+        meals: profile.meals,
         allergies: (profile.allergies || "").split(",").filter(Boolean),
         dailyBudget: profile.dailyBudget,
         targets: {
@@ -107,6 +111,7 @@ nutritionRouter.post("/generate", async (req: AuthedRequest, res) => {
         },
       });
 
+  if (!Object.keys(plan.slots).length) return res.status(422).json({ error: "No meals matched your food preferences in the available menus." });
   console.log("Apify restaurants:", nearby.places.length);
   console.log("Verified menu items:", verifiedFoods.length);
   console.log("Meal plan data source:", dataSource);
@@ -212,8 +217,10 @@ nutritionRouter.get("/today", async (req: AuthedRequest, res) => {
 
   log("recommendation-query:start");
   const rec = await db.get<any>(
-    `SELECT * FROM NutritionRecommendation WHERE nutritionProfileId = ? ORDER BY createdAt DESC LIMIT 1`,
-    nutritionProfile.id
+    // Never return a recommendation made before the current profile and allergy choices.
+    `SELECT nr.* FROM NutritionRecommendation nr JOIN UserProfile up ON up.userId=?
+     WHERE nr.nutritionProfileId = ? AND nr.createdAt >= up.updatedAt ORDER BY nr.createdAt DESC LIMIT 1`,
+    userId, nutritionProfile.id
   );
   log("recommendation-query:end");
   if (!rec) return res.json(null);

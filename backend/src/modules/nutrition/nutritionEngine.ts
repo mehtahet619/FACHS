@@ -1,3 +1,4 @@
+import { hasListedAllergen } from "./allergens";
 import type { DatabaseLike } from "../../db/types";
 
 export interface MacroTargets {
@@ -18,22 +19,24 @@ export function computeMacroTargets(profile: {
   age: number;
   gender: string;
   daysPerWeek: number;
+  targetWeightKg?: number | null;
   primaryGoal: string;
+  activity?: "sedentary" | "light" | "moderate" | "very_active";
 }): MacroTargets {
   const { weightKg, heightCm, age, gender, daysPerWeek, primaryGoal } = profile;
 
-  const bmr =
-    gender.toLowerCase() === "male"
-      ? 10 * weightKg + 6.25 * heightCm - 5 * age + 5
-      : 10 * weightKg + 6.25 * heightCm - 5 * age - 161;
-
-  const activityMultiplier = daysPerWeek >= 6 ? 1.7 : daysPerWeek >= 4 ? 1.55 : daysPerWeek >= 2 ? 1.375 : 1.2;
+  // For an unspecified gender, use the midpoint of the two estimates.
+  const offset = gender === "male" ? 5 : gender === "female" ? -161 : -78;
+  const bmr = 10 * weightKg + 6.25 * heightCm - 5 * age + offset;
+  const training = daysPerWeek >= 6 ? 1.7 : daysPerWeek >= 4 ? 1.55 : daysPerWeek >= 2 ? 1.375 : 1.2;
+  const dailyActivity = { sedentary: 1.2, light: 1.375, moderate: 1.55, very_active: 1.7 };
+  const activityMultiplier = profile.activity ? (training + dailyActivity[profile.activity]) / 2 : training;
   let calories = bmr * activityMultiplier;
 
   let proteinPerKg = 1.6;
   switch (primaryGoal) {
     case "fat_loss":
-      calories -= 400;
+      if (!profile.targetWeightKg || weightKg > profile.targetWeightKg) calories -= 400;
       proteinPerKg = 2.0;
       break;
     case "body_recomposition":
@@ -41,7 +44,7 @@ export function computeMacroTargets(profile: {
       proteinPerKg = 2.0;
       break;
     case "muscle_gain":
-      calories += 300;
+      if (!profile.targetWeightKg || weightKg < profile.targetWeightKg) calories += 300;
       proteinPerKg = 1.8;
       break;
     case "strength":
@@ -95,6 +98,7 @@ export function generateMealPlanFromFoods(
   foods: FoodRow[],
   input: {
     dietaryPref: string;
+    meals?: number | null;
     allergies: string[];
     dailyBudget: number;
     targets: MacroTargets;
@@ -108,6 +112,7 @@ export function generateMealPlanFromFoods(
 // list rather than a strict equality.
 export function compatibleDietTypes(pref: string): string[] {
   const map: Record<string, string[]> = {
+    jain: ["jain"],
     vegan: ["vegan"],
     vegetarian: ["vegan", "vegetarian"],
     eggetarian: ["vegan", "vegetarian", "eggetarian"],
@@ -126,6 +131,7 @@ export async function generateDailyMealPlan(
   database: DatabaseLike,
   input: {
     dietaryPref: string;
+    meals?: number | null;
     allergies: string[];
     dailyBudget: number;
     targets: MacroTargets;
@@ -150,18 +156,18 @@ function chooseMealPlan(
   foods: FoodRow[],
   input: {
     dietaryPref: string;
+    meals?: number | null;
     allergies: string[];
     dailyBudget: number;
     targets: MacroTargets;
   }
 ): MealPlanResult {
-  const slots = ["breakfast", "lunch", "snack", "dinner"];
-  const slotCalorieShare: Record<string, number> = {
-    breakfast: 0.25,
-    lunch: 0.35,
-    snack: 0.1,
-    dinner: 0.3,
-  };
+  const slots = input.meals === 2 ? ["lunch", "dinner"] :
+    input.meals === 3 ? ["breakfast", "lunch", "dinner"] :
+    input.meals === 5 ? ["breakfast", "snack", "lunch", "snack2", "dinner"] :
+    ["breakfast", "lunch", "snack", "dinner"];
+  const share: Record<string, number> = { breakfast: 25, lunch: 35, snack: 10, snack2: 10, dinner: 30 };
+  const total = slots.reduce((sum, slot) => sum + share[slot], 0);
 
   const result: MealPlanResult = {
     slots: {},
@@ -173,15 +179,15 @@ function chooseMealPlan(
   const allergies = input.allergies.filter((a) => a.trim() !== "");
 
   for (const slot of slots) {
-    const candidates = foods.filter((food) => food.mealSlot === slot && dietTypes.includes(food.dietType));
+    const candidates = foods.filter((food) => food.mealSlot === (slot === "snack2" ? "snack" : slot) && dietTypes.includes(food.dietType));
 
     const filtered = candidates.filter(
-      (f) => !allergies.some((a) => f.allergens.toLowerCase().includes(a.toLowerCase()))
+      (f) => !hasListedAllergen(f.name + " " + f.allergens, allergies.join(","))
     );
 
     if (filtered.length === 0) continue;
 
-    const targetCalForSlot = input.targets.calorieTarget * slotCalorieShare[slot];
+    const targetCalForSlot = input.targets.calorieTarget * share[slot] / total;
     const best = filtered.reduce((closest, f) => {
       const closestDelta =
         Math.abs(closest.calories - targetCalForSlot) + (closest.estPriceInr > perSlotBudget ? 500 : 0);

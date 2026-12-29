@@ -7,7 +7,7 @@ import { browseMenus, recipeExample } from "./menuNutrition";
 import { getAiProvider } from "../../ai/provider";
 import { v4 as uuidv4 } from "uuid";
 import { runHealthyFoodSearch } from "./healthyFoodCache";
-import { matchesMenuDiet, postWorkoutMeals, withinRadius } from "./postWorkoutMeals";
+import { matchesFoodChoices, postWorkoutMeals, withinRadius } from "./postWorkoutMeals";
 
 export const foodRouter = Router();
 foodRouter.use(requireAuth);
@@ -25,6 +25,8 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
   const normalize = (name: string) => name.normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
   const dishQuery = normalize(String(req.body?.dishQuery ?? ""));
   if (dishQuery.length > 120) return res.status(400).json({ error: "Dish name is too long." });
+  const profile = req.userId ? await db.get<any>(`SELECT primaryGoal, dietaryPref, allergies, foodLikes, dailyBudget, weightKg FROM UserProfile WHERE userId = ?`, req.userId) : undefined;
+  if (!profile?.dietaryPref) return res.status(409).json({ code: "FOOD_PREFERENCES_REQUIRED", error: "Choose your diet before finding meals." });
   // Coalesce/cache identical nearby searches. Rounded coordinates are only a cache key;
   // the actual actor request still receives the exact live GPS coordinates from the device.
   const searchKey = `${latitude.toFixed(4)}:${longitude.toFixed(4)}:menus-v4`;
@@ -44,9 +46,7 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
   }
   if (!result.configured) return res.status(503).json({ success: false, configured: false, error: "Nearby food search is not configured on the server. Enable a live places/menu provider and its API credentials.", stage: "provider_configuration" });
   const places = withinRadius(result.places, latitude, longitude, radiusKm);
-  const profile = req.userId ? await db.get<any>(`SELECT primaryGoal, dietaryPref, allergies, foodLikes, dailyBudget, weightKg FROM UserProfile WHERE userId = ?`, req.userId) : undefined;
   if (postWorkout) {
-    if (!profile?.dietaryPref) return res.status(409).json({ error: "Set your dietary preference in Profile first." });
     // No AI scoring or recipe fallback here. Only show dishes from local menus.
     const recommendations = postWorkoutMeals(places, profile);
     const hasMenus = result.places.some(place => place.dishes.length > 0);
@@ -62,7 +62,7 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
   }
   const diet = String(profile?.dietaryPref || "non_vegetarian").trim().toLowerCase();
   const dishes = places.flatMap((p, branch) => p.dishes.filter(d =>
-    d.name?.trim() && d.inStock !== false && matchesMenuDiet(d, diet) && (!dishQuery || normalize(d.name) === dishQuery)
+    d.name?.trim() && d.inStock !== false && matchesFoodChoices(d, profile) && (!dishQuery || normalize(d.name) === dishQuery)
   ).map((d, index) => ({
     dishId: `${branch}:${index}`, branch, name: d.name, restaurantName: p.name, restaurantUrl: p.restaurantUrl,
     servingSize: d.servingSize, inStock: d.inStock, isOpenNow: p.isOpenNow,
@@ -85,7 +85,7 @@ foodRouter.post("/healthy-nearby", async (req: AuthedRequest, res) => {
   });
   const complete = dishes.filter(d => d.servingSize && [d.calories, d.proteinG, d.carbsG, d.fatG].every(Number.isFinite));
   const analyses = dishQuery || !complete.length ? [] : await getAiProvider().analyzeHealthyDishes({ dishes: complete, preferences: {
-    primaryGoal: profile?.primaryGoal, dietaryPref: profile?.dietaryPref, allergies: profile?.allergies,
+    primaryGoal: profile?.primaryGoal, dietaryPref: profile?.dietaryPref,
     foodLikes: profile?.foodLikes,
     dailyBudgetInr: Number.isFinite(Number(profile?.dailyBudget)) ? Number(profile?.dailyBudget) : undefined,
     weightKg: Number.isFinite(Number(profile?.weightKg)) ? Number(profile?.weightKg) : undefined,

@@ -17,9 +17,16 @@ test("only a successful finish can start an opted-in nearby search, scoped to th
     { dishName: "Tofu bowl", restaurantName: "Cafe", distanceKm: 1.2 },
     { dishName: "Out of range", restaurantName: "Other", distanceKm: 4 },
   ] }));
+  let preferences = {};
+  const storeFood = vi.fn((url: string, body: object) => {
+    preferences = body;
+    return preferences;
+  });
   w.Api = {
+    put: storeFood,
     get: async (url: string) => {
       if (url === "/auth/me") return { authenticated: true, user: { id: "first", profileComplete: true } };
+      if (url === "/user/profile") return preferences;
       if (url === "/gym/today") return { checkedIn: true };
       if (url === "/workouts/plan") return { dailyWorkoutLocked: done };
       if (url === "/workouts/today") return done ? null : { id: "w", durationMin: 45, status: "pending", exercises: [] };
@@ -36,7 +43,7 @@ test("only a successful finish can start an opted-in nearby search, scoped to th
     },
   };
   try {
-    for (const file of ["app.js", "food-tracker.js"]) {
+    for (const file of ["personalize.js", "app.js", "food-tracker.js"]) {
       const script = w.document.createElement("script");
       script.textContent = read(file);
       w.document.body.append(script);
@@ -56,7 +63,14 @@ test("only a successful finish can start an opted-in nearby search, scoped to th
     expect(meals).not.toHaveBeenCalled();
     rejectFinish = false;
     $("complete-workout-btn").click();
+    await vi.waitFor(() => expect($("ob-allergies")).toBeTruthy());
+    expect(gps).not.toHaveBeenCalled();
+    w.document.querySelector('input[name=diet][value=vegan]').click();
+    w.document.querySelector('input[name=meals][value="3"]').click();
+    $("ob-allergies").value = " peanuts, soy ";
+    w.document.querySelector("dialog .fp-primary").click();
     await vi.waitFor(() => expect($("meal-list")?.textContent).toContain("Tofu bowl"));
+    expect(storeFood).toHaveBeenCalledWith("/user/food-preferences", {dietaryPref:"vegan",meals:3,allergies:["peanuts","soy"]});
     expect($("meal-list").textContent).not.toContain("Out of range");
     expect(meals).toHaveBeenCalledWith({ ...coords, radiusKm: 3, postWorkout: true });
     await w.loadWorkout();
@@ -81,6 +95,8 @@ test("only a successful finish can start an opted-in nearby search, scoped to th
     grant();
     await Promise.resolve();
     expect(meals).toHaveBeenCalledTimes(2);
+    expect(storeFood).toHaveBeenCalledTimes(1);
+    expect($("ob-allergies")).toBeNull();
     expect($("workout-meals")).toBeNull();
     $("meal-opt-in").click();
     w.AuthState.authenticated({ id: "second", profileComplete: true });

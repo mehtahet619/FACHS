@@ -1,3 +1,5 @@
+import { sessionCheck } from "../user/preferences";
+import { trainingPlan, allowsMovement, allowsEquipment, noCompatibleMovement } from "./personalization";
 import { Router } from "express";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
@@ -306,6 +308,7 @@ workoutRouter.post("/plan/start-cycle", async (req: AuthedRequest, res) => {
 });
 
 const generateSchema = z.object({
+  checkIn: sessionCheck.optional(),
   focus: z.string().optional(),
   durationMinutes: z.number().int().min(15).max(180).optional(),
   dayIndex: z.number().int().min(0).optional(),
@@ -551,7 +554,12 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
     );
   }
 
+  const personal = trainingPlan(profile, parsed.data.checkIn);
+  if (personal.avoid.has("hold")) return res.status(422).json({
+    code: "TRAINING_ON_HOLD", error: "Your profile says a professional restriction is unresolved. Keep training paused until you can confirm which movements are appropriate."
+  });
   const generation = await generateWorkout(db, userId, focus, durationMinutes, {
+    plan: personal,
     lockToMuscles: requiredUnit.muscles,
     equipmentMode,
     scannedEquipmentIds,
@@ -593,6 +601,7 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
     requestedExerciseCount: generation.requestedExerciseCount,
     persistedExercises: exercises.map(({ exerciseName, muscle, machine }) => ({ exerciseName, muscle, machine })),
   };
+  if (!exercises.length && personal.restricted) return res.status(422).json(noCompatibleMovement);
   if (exercises.length === 0) {
     console.info(JSON.stringify({ ...generationTrace, event: "workout_generation_empty", persistedExercises: [] }));
     return res.status(422).json({
@@ -647,10 +656,11 @@ workoutRouter.post("/generate", async (req: AuthedRequest, res) => {
   }
   console.info(JSON.stringify(generationTrace));
 
-  // The selection is fully local and deterministic; no AI/provider is part of generation.
   const summary = null;
   return res.status(201).json({
     workout: {
+      lighterSession: personal.easy,
+      limitedByPreferences: generation.limitedByDataset && personal.restricted,
       id: workoutId, focus, durationMin: durationMinutes, status: "pending", cycleId: state.cycleId,
       targetMuscles: [...new Set([...requiredUnit.muscles, ...exercises.map((exercise) => exercise.primaryMuscle)])],
       availableEquipmentNames: equipmentMode === "FULL_GYM" ? ["FULL_GYM"] : availableEquipmentForLog,
@@ -691,12 +701,14 @@ workoutRouter.get("/exercises-for-next", async (req: AuthedRequest, res) => {
   if ("error" in next) {
     return res.status(409).json({ error: next.error });
   }
-  const profile = await db.get<{ sessionMinutes: number }>(`SELECT sessionMinutes FROM UserProfile WHERE userId = ?`, userId);
+  const profile = await db.get<any>(`SELECT * FROM UserProfile WHERE userId = ?`, userId);
   if (!profile) return res.status(400).json({ error: "Complete onboarding (PUT /user/profile) first" });
   const preview = await generateWorkout(db, userId, (next as WorkoutUnit).label, profile.sessionMinutes, {
+    plan: trainingPlan(profile),
     lockToMuscles: (next as WorkoutUnit).muscles,
     equipmentMode: "USER_EQUIPMENT",
   });
+  if (!preview.exercises.length) return res.status(422).json(noCompatibleMovement);
   const normalizedExercises = preview.exercises.map((ex) => ({
     exerciseId: ex.exerciseId,
     exerciseName: ex.exerciseName,
@@ -1177,16 +1189,18 @@ workoutRouter.post("/:id/replace-exercise", async (req: AuthedRequest, res) => {
   if (!fallbackEquipment.some((row) => normalizeExerciseValue(row.name) === "bodyweight")) {
     fallbackEquipment.push({ name: "Bodyweight", aliases: [] });
   }
-  const aiAlternatives = await getAiExerciseFallback({
+  const personal = trainingPlan(await db.get<any>(`SELECT * FROM UserProfile WHERE userId = ?`, req.userId!) ?? {});
+  const aiAlternatives = personal.choices?.protect.length || personal.choices?.restrictions.length ? [] : await getAiExerciseFallback({
     targetMuscles: [base.primaryMuscle],
     sessionDurationMinutes: workout.durationMin ?? 60,
     count: 1,
-    equipment: fallbackEquipment,
+    equipment: fallbackEquipment.filter(eq => allowsEquipment(personal, eq.name)),
     excludedExerciseNames: usedNames.map((row) => row.name),
     excludedFamilyKeys,
     targetedMuscle: base.primaryMuscle,
   });
   const aiAlternative = aiAlternatives.find((exercise) => {
+    if (!allowsMovement(personal, exercise)) return false;
     const equipmentId = equipmentIdByAlias.get(normalizeExerciseValue(exercise.machine));
     return normalizeExerciseValue(exercise.machine) === "bodyweight"
       || Boolean(equipmentId && (fullGym || availableEquipmentIds.has(equipmentId)));
@@ -1198,6 +1212,7 @@ workoutRouter.post("/:id/replace-exercise", async (req: AuthedRequest, res) => {
   if (!aiAlternative) {
     try {
       catalogueAlternative = exerciseRecommendationService.getRecommendedExercises({
+        allow: row => allowsMovement(personal, row),
         targetMuscles: [base.primaryMuscle],
         sessionDurationMinutes: workout.durationMin ?? 60,
         requestedCount: 1,
@@ -1341,6 +1356,11 @@ workoutRouter.post("/:id/edit-exercise", async (req: AuthedRequest, res) => {
     required.push({ id: row.id, name: row.name });
     equipmentByExerciseId.set(row.exerciseId, required);
   }
+  const personal = trainingPlan(await db.get<any>(`SELECT * FROM UserProfile WHERE userId = ?`, req.userId!) ?? {});
+  const permitted = (exercise: typeof canonicalExercises[number]) => allowsMovement(personal, {
+    exercise: exercise.name, machine: equipmentName, primaryMuscle: exercise.primaryMuscle,
+    secondaryMuscles: exercise.secondaryMuscles?.split(","),
+  });
   const selectedExercise = parsed.data.confirmedExerciseId
     ? canonicalExercises.find((exercise) => exercise.id === parsed.data.confirmedExerciseId)
     : resolveExerciseByName(exerciseName, canonicalExercises);
@@ -1349,7 +1369,7 @@ workoutRouter.post("/:id/edit-exercise", async (req: AuthedRequest, res) => {
   }
   if (!selectedExercise) {
     if (!parsed.data.validateWithAi) {
-      const suggestions = canonicalExercises
+      const suggestions = canonicalExercises.filter(permitted)
         .map((exercise) => ({ ...exercise, score: editNameSimilarity(exerciseName, exercise.name) }))
         .filter((exercise) => primaryMuscleMatchesTarget(selectedTargetMuscle, exercise.primaryMuscle))
         .filter((exercise) => exercise.score >= exerciseEditMatchThreshold)
@@ -1386,6 +1406,8 @@ workoutRouter.post("/:id/edit-exercise", async (req: AuthedRequest, res) => {
       equipment: allowedEquipment,
     });
     if (aiValidation?.valid && aiValidation.canonicalName && aiValidation.primaryMuscle && aiValidation.equipmentName) {
+      if (!allowsMovement(personal, { exercise: aiValidation.canonicalName, machine: aiValidation.equipmentName,
+        primaryMuscle: aiValidation.primaryMuscle, secondaryMuscles: aiValidation.secondaryMuscles })) return res.status(422).json(noCompatibleMovement);
       let aiExercise = resolveExerciseByName(aiValidation.canonicalName, canonicalExercises);
       if (!aiExercise) {
         const primaryMuscle = aiValidation.primaryMuscle;
@@ -1444,6 +1466,7 @@ workoutRouter.post("/:id/edit-exercise", async (req: AuthedRequest, res) => {
     && normalizeExerciseValue(exerciseById.get(exercise.exerciseId)?.name || exercise.sourceExerciseName || "") === normalizeExerciseValue(selectedExercise.name))) {
     return res.status(409).json({ error: "That exercise is already in this workout." });
   }
+  if (!permitted(selectedExercise)) return res.status(422).json(noCompatibleMovement);
   const canonicalExerciseName = selectedExercise.name;
 
   const aliasToEquipment = new Map<string, { id: string; name: string }>();
@@ -1528,21 +1551,23 @@ workoutRouter.post("/:id/edit-exercise", async (req: AuthedRequest, res) => {
       exercise.sourceExerciseName || exerciseById.get(exercise.exerciseId)?.name || "",
     )),
   ].filter(Boolean);
-  const aiRecommendations = otherSlots.length
+  const aiCandidates = otherSlots.length && !personal.choices?.protect.length && !personal.choices?.restrictions.length
     ? await getAiExerciseFallback({
       targetMuscles: coverageTargets,
       sessionDurationMinutes: workout.durationMin,
       count: otherSlots.length,
-      equipment: equipmentOptions,
+      equipment: equipmentOptions.filter(eq => allowsEquipment(personal, eq.name)),
       excludedExerciseNames,
       excludedFamilyKeys: excludedExerciseFamilyKeys,
     })
     : [];
+  const aiRecommendations = aiCandidates.filter(row => allowsMovement(personal, row));
   const missingRecommendationCount = Math.max(0, otherSlots.length - aiRecommendations.length);
   let datasetRecommendations: RecommendedExercise[] = [];
   if (missingRecommendationCount > 0) {
     try {
       datasetRecommendations = exerciseRecommendationService.getRecommendedExercises({
+        allow: row => allowsMovement(personal, row),
         targetMuscles: coverageTargets,
         sessionDurationMinutes: workout.durationMin,
         requestedCount: missingRecommendationCount,

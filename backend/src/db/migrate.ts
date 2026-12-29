@@ -8,6 +8,9 @@ const schema = fs.readFileSync(schemaPath, "utf-8");
 
 db.exec(schema)
   .then(async () => {
+    const profileColumns = await db.all<{ name: string }>("PRAGMA table_info(UserProfile)");
+    if (!profileColumns.some(c => c.name === "preferences")) await db.exec("ALTER TABLE UserProfile ADD COLUMN preferences TEXT");
+    if (!profileColumns.some(c => c.name === "meals")) await db.exec("ALTER TABLE UserProfile ADD COLUMN meals INTEGER");
     try {
       await db.exec(`ALTER TABLE User ADD COLUMN name TEXT`);
     } catch { /* already migrated */ }

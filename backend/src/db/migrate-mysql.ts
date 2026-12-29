@@ -276,6 +276,7 @@ async function main(): Promise<void> {
         ADD COLUMN IF NOT EXISTS sourcePrimaryMuscle TEXT,
         ADD COLUMN IF NOT EXISTS sourceMachine TEXT
     `);
+    await executeMySqlStatement(database, `ALTER TABLE UserProfile ADD COLUMN IF NOT EXISTS preferences TEXT, ADD COLUMN IF NOT EXISTS meals INTEGER`);
     await executeMySqlStatement(database, `ALTER TABLE NutritionRecommendation ADD COLUMN IF NOT EXISTS source VARCHAR(2000) NOT NULL DEFAULT 'general-nutrition'`);
     await executeMySqlStatement(database, `ALTER TABLE Equipment ADD COLUMN IF NOT EXISTS normalizedName TEXT, ADD COLUMN IF NOT EXISTS category TEXT`);
     await executeMySqlStatement(database, `ALTER TABLE Exercise ADD COLUMN IF NOT EXISTS imageUrl TEXT, ADD COLUMN IF NOT EXISTS requiresEquipment INTEGER NOT NULL DEFAULT 1`);

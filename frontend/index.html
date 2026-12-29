@@ -72,6 +72,7 @@
 <title>FACHS – AI Workout Planner Based on Gym Equipment</title>
 <link rel="stylesheet" href="styles.css?v=workout-20261226" />
 <link rel="stylesheet" href="food-tracker.css?v=meals-20261220" />
+<link rel="stylesheet" href="personalize.css?v=guided-1" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -508,73 +509,17 @@
   <div id="screen-reset-password" class="screen"><div class="auth-wrap"><div class="header"><h1>Choose a new password</h1></div><div id="reset-banner"></div><div class="field"><label for="reset-otp">6-digit reset code</label><input id="reset-otp" inputmode="numeric" maxlength="6" /></div><div class="field"><label for="reset-password">New password</label><input id="reset-password" type="password" autocomplete="new-password" /></div><button class="btn btn-primary" id="reset-submit">Reset password</button></div></div>
 
   <!-- ============ ONBOARDING SCREEN ============ -->
-  <div id="screen-onboarding" class="screen">
-    <div class="header">
-      <h1 id="onboarding-title">Set up your plan</h1>
-      <p>This tunes your workouts, nutrition targets, and equipment matching.</p>
-      <p id="onboarding-account" class="muted"></p>
+  <div id="screen-onboarding" class="screen" data-clarity-mask="true">
+    <div class="fp fp-shell">
+      <div class="fp-top">
+        <div class="fp-brand"><img src="/assets/site-logo.png" alt="" width="36" height="36">FACHS</div>
+        <button type="button" id="profile-done" class="fp-text" hidden>Back to app</button>
+        <button type="button" data-logout class="fp-text">Log out</button>
+      </div>
+      <div id="profile-deck" class="fp-deck" aria-live="polite"></div>
+      <div class="fp-links" id="profile-links" hidden><button class="fp-text" id="profile-gym">Gym equipment</button>
+        <a href="/sponsor.html" class="fp-text">Support FACHS</a></div>
     </div>
-    <div id="onboarding-banner"></div>
-    <p><a class="link-btn" href="/sponsor.html">Support FACHS (optional)</a></p>
-    <div class="btn-row" style="gap:10px;margin-bottom:12px;">
-      <button class="btn btn-outline" id="onboarding-edit" type="button" hidden>Edit profile</button>
-      <button class="btn btn-outline" id="onboarding-cancel" type="button" hidden>Cancel</button>
-      <button class="btn btn-outline" data-logout type="button">Log out</button>
-    </div>
-    <div class="card">
-      <div class="field"><label for="ob-name">Name</label><input id="ob-name" placeholder="Het" /></div>
-      <div class="card-grid-2">
-        <div class="field"><label for="ob-age">Age</label><input id="ob-age" type="number" placeholder="24" /></div>
-        <div class="field"><label for="ob-gender">Gender</label>
-          <select id="ob-gender"><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select>
-        </div>
-      </div>
-      <div class="card-grid-2">
-        <div class="field"><label for="ob-height">Height (cm)</label><input id="ob-height" type="number" placeholder="175" /></div>
-        <div class="field"><label for="ob-weight">Weight (kg)</label><input id="ob-weight" type="number" placeholder="72" /></div>
-      </div>
-      <div class="field"><label for="ob-level">Fitness level</label>
-        <select id="ob-level"><option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option></select>
-      </div>
-      <div class="field"><label for="ob-goal">Primary goal</label>
-        <select id="ob-goal">
-          <option value="muscle_gain">Muscle gain</option>
-          <option value="fat_loss">Weight loss</option>
-          <option value="body_recomposition">Body recomposition</option>
-          <option value="strength">Strength</option>
-          <option value="general_fitness">General fitness</option>
-          <option value="endurance">Endurance</option>
-        </select>
-      </div>
-      <div class="card-grid-2">
-        <div class="field"><label for="ob-days">Days / week</label><input id="ob-days" type="number" placeholder="4" /></div>
-        <div class="field"><label for="ob-session-minutes">Time available per workout</label>
-          <select id="ob-session-minutes">
-            <option value="30">30 minutes · Busy schedule</option>
-            <option value="45">45 minutes</option>
-            <option value="60" selected>60 minutes</option>
-            <option value="90">90 minutes</option>
-          </select>
-        </div>
-      </div>
-      <div class="field"><label for="ob-diet">Dietary preference</label>
-        <select id="ob-diet">
-          <option value="vegetarian">Vegetarian</option>
-          <option value="vegan">Vegan</option>
-          <option value="non_vegetarian">Non-vegetarian</option>
-          <option value="eggetarian">Eggetarian</option>
-        </select>
-      </div>
-      <div class="field"><label for="ob-budget">Daily food budget (₹)</label><input id="ob-budget" type="number" placeholder="300" /></div>
-      <div class="field"><label for="ob-allergies">Allergies (comma separated, optional)</label><input id="ob-allergies" placeholder="peanut, dairy" /></div>
-    </div>
-    <div class="card">
-      <div class="card-label"> What equipment do you have?</div>
-      <button class="btn btn-outline" id="onboarding-scan-btn" type="button" style="margin-bottom:12px;"> Scan with camera instead</button>
-      <div id="onboarding-scan-area"></div>
-      <div class="chip-group" id="equipment-chips"></div>
-    </div>
-      <button class="btn btn-primary" id="onboarding-submit" hidden>Save & continue</button>
   </div>
 
   <!-- ============ MAIN APP (tabs) ============ -->
@@ -662,6 +607,7 @@
         </div>
         <div id="food-view-log" class="food-view" hidden><div id="food-daily-summary" class="food-daily-summary"></div><div id="food-daily-balance" class="food-tool-card" aria-live="polite"><h3>Your daily balance</h3><p>Loading your goal and logged intake…</p></div><div class="food-tool-card"><div class="food-section-heading"><h3>Meal history</h3><button type="button" class="btn btn-outline" id="food-refresh-log">Refresh</button></div><div id="food-log-list"></div></div></div>
         <div id="food-view-nearby" class="food-view" hidden>
+          <button id="edit-food-preferences" class="btn btn-outline" hidden>Edit food preferences</button>
           <div class="food-tool-card meal-setting">
             <label for="meal-opt-in">Show meals after workouts
               <input id="meal-opt-in" type="checkbox" role="switch" aria-describedby="meal-consent" autocomplete="off" />
@@ -738,11 +684,12 @@
 <script src="hourly-active-users.js?v=4"></script>
 <script src="api.js"></script>
 <script src="pricing-guesses.js?v=visible-price-20261227"></script>
-<script src="app.js?v=startup-20261227"></script>
+<script src="personalize.js?v=guided-1"></script>
+<script src="app.js?v=guided-1"></script>
 <script src="gamification.js?v=rewards-20261226" defer></script>
 <script src="nutrition-guidance.js?v=nearby-menu-20261212"></script>
 <script src="barcode-scanner.js?v=fitos-barcode-zxing-v1"></script>
-<script src="food-tracker.js?v=diary-20261228"></script>
+<script src="food-tracker.js?v=guided-1"></script>
 
 
 </body>

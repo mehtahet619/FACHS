@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const frontend = path.resolve(__dirname, "../../../frontend");
 const html = readFileSync(path.join(frontend, "index.html"), "utf8");
+const setup = new Script(readFileSync(path.join(frontend, "personalize.js"), "utf8"));
 const app = new Script(readFileSync(path.join(frontend, "app.js"), "utf8"));
 let dom: JSDOM;
 
@@ -59,6 +60,7 @@ function openApp(route: string, checkedIn: boolean, options: {
     return {};
   });
   Object.assign(window, { Api: { get, post, clearTokens: vi.fn() } });
+  setup.runInContext(dom.getInternalVMContext());
   app.runInContext(dom.getInternalVMContext());
   return { get, post, document: window.document, location: window.location };
 }
@@ -175,11 +177,32 @@ describe("Workout attendance navigation", () => {
     }
   });
 
+  it("asks again after cancellation and submits only this session's sleep and stress", async () => {
+    const { document, post } = openApp("/workout", true);
+    const click = (selector:string) => document.querySelector<HTMLElement>(selector)!.click();
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
+    document.querySelector<HTMLInputElement>("#workout-duration-minutes")!.value = "45";
+    click("#build-workout-btn");
+    click('dialog [value="8_plus"]');
+    click("dialog .fp-close");
+    await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
+    expect(post).not.toHaveBeenCalled();
+    click("#build-workout-btn");
+    expect(document.querySelector("dialog :checked")).toBeNull();
+    click('dialog [value="5_6"]');
+    click('dialog [value="high"]');
+    click("dialog .fp-primary");
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith("/workouts/generate",
+      expect.objectContaining({checkIn: {sleep:"5_6", stress:"high"}}), expect.anything()));
+    expect(document.querySelector("dialog")).toBeNull();
+  });
+
   it("reuses a generated workout instead of the previous empty session, including after camera cleanup", async () => {
     const { document, get } = openApp("/workout", true);
     await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
     document.querySelector<HTMLInputElement>("#workout-duration-minutes")!.value = "45";
     document.getElementById("build-workout-btn")!.click();
+    document.querySelector<HTMLButtonElement>("[data-skip]")!.click();
     await vi.waitFor(() => expect(document.getElementById("log-workout-set")).toBeTruthy());
     get.mockClear();
     const stop = vi.fn();
@@ -340,9 +363,10 @@ describe("Workout attendance navigation", () => {
     expect(document.getElementById("workout-selected-focus")?.textContent).toBe("Back");
     expect(post.mock.calls.flat()).not.toContain("/workouts/generate");
     document.getElementById("build-workout-btn")!.click();
+    document.querySelector<HTMLButtonElement>("[data-skip]")!.click();
     await vi.waitFor(() => expect(document.getElementById("log-workout-set")).toBeTruthy());
     expect(post).toHaveBeenCalledWith("/workouts/generate", {
-      focus: "Back", durationMinutes: 45, equipmentMode: "USER_EQUIPMENT",
+      focus: "Back", durationMinutes: 45, equipmentMode: "USER_EQUIPMENT", checkIn: {sleep:"skip",stress:"skip"},
     }, expect.anything());
   });
 
@@ -406,6 +430,7 @@ describe("Workout attendance navigation", () => {
     await vi.waitFor(() => expect(document.querySelector("#build-workout-btn:enabled")).toBeTruthy());
     document.querySelector<HTMLInputElement>("#workout-duration-minutes")!.value = "45";
     document.getElementById("build-workout-btn")!.click();
+    document.querySelector<HTMLButtonElement>("[data-skip]")!.click();
     await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
     expect(location.pathname).toBe("/workout");
     expect(document.querySelector(".workout-plan-card")).toBeTruthy();
@@ -438,6 +463,7 @@ describe("Workout attendance navigation", () => {
     await vi.waitFor(() => expect(document.getElementById("change-workout-duration")).toBeTruthy());
     document.querySelector<HTMLInputElement>("#active-workout-duration")!.value = "30";
     document.getElementById("change-workout-duration")!.click();
+    document.querySelector<HTMLButtonElement>("[data-skip]")!.click();
     await vi.waitFor(() => expect(document.getElementById("workout-check-in-action")).toBeTruthy());
     expect(location.pathname).toBe("/workout");
     expect(document.querySelector(".workout-exercise-list")?.textContent).toContain("Bench press");

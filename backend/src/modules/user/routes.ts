@@ -5,13 +5,15 @@ import { db, nowIso } from "../../db/client";
 import { requireAuth, AuthedRequest } from "../../common/auth";
 import { computeMacroTargets } from "../nutrition/nutritionEngine";
 
+import { diet, fitnessFromExperience, foodPreferences, readPreferences, trainingPreferences } from "./preferences";
+
 export const userRouter = Router();
 userRouter.use(requireAuth);
 
 const profileSchema = z.object({
   name: z.string().min(1),
   age: z.number().int().positive(),
-  gender: z.string(),
+  gender: z.enum(["male", "female", "other", "non_binary", "prefer_not_to_say"]),
   heightCm: z.number().positive(),
   weightKg: z.number().positive(),
   fitnessLevel: z.enum(["beginner", "intermediate", "advanced"]),
@@ -19,9 +21,10 @@ const profileSchema = z.object({
   daysPerWeek: z.number().int().min(1).max(7),
   // Older onboarding clients may not send a session duration yet.
   sessionMinutes: z.number().int().positive().default(60),
-  dietaryPref: z.enum(["vegetarian", "vegan", "non_vegetarian", "eggetarian"]),
-  allergies: z.array(z.string()).default([]),
-  foodLikes: z.array(z.string()).default([]),
+  preferences: trainingPreferences.optional(),
+  dietaryPref: diet.optional(),
+  allergies: foodPreferences.shape.allergies.optional(),
+  foodLikes: z.array(z.string()).optional(),
   dailyBudget: z.number().nonnegative(),
 });
 
@@ -40,10 +43,24 @@ userRouter.get("/profile", async (req: AuthedRequest, res) => {
   log("response ready");
   return res.json({
     ...profile,
+    preferences: readPreferences(profile.preferences) ?? null,
+    dietaryPref: profile.dietaryPref || null,
     allergies: (profile.allergies || "").split(",").filter(Boolean),
     foodLikes: (profile.foodLikes || "").split(",").filter(Boolean),
     nutritionTargets: nutritionTargets ? { calorieTarget: nutritionTargets.calorieTarget, proteinTargetG: nutritionTargets.proteinTargetG, carbTargetG: nutritionTargets.carbTargetG, fatTargetG: nutritionTargets.fatTargetG } : null,
   });
+});
+
+// Saving first-use food choices must never rewrite the training profile.
+userRouter.put("/food-preferences", async (req: AuthedRequest, res) => {
+  const parsed = foodPreferences.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Check your diet, allergies and meal count." });
+  const { dietaryPref, allergies, meals } = parsed.data;
+  const existing = await db.get<{id:string}>(`SELECT id FROM UserProfile WHERE userId=?`, req.userId!);
+  if (!existing) return res.status(404).json({ error: "Complete your profile first." });
+  await db.run(`UPDATE UserProfile SET dietaryPref=?, allergies=?, meals=?, updatedAt=? WHERE userId=?`,
+    dietaryPref, allergies.join(","), meals, nowIso(), req.userId!);
+  return res.json({ dietaryPref, allergies, meals });
 });
 
 // This single endpoint doubles as "complete onboarding" for the MVP: saving
@@ -58,32 +75,36 @@ userRouter.put("/profile", async (req: AuthedRequest, res) => {
   const userId = req.userId!;
   const ts = nowIso();
 
-  const existing = await db.get<{ id: string }>(`SELECT id FROM UserProfile WHERE userId = ?`, userId);
+  const existing = await db.get<{ id: string; preferences?: string }>(`SELECT id, preferences FROM UserProfile WHERE userId = ?`, userId);
+  const preferences = data.preferences ?? readPreferences(existing?.preferences);
+  const preferencesJson = preferences ? JSON.stringify(preferences) : null;
+  const level = preferences ? fitnessFromExperience(preferences.experience) : data.fitnessLevel;
 
   if (existing) {
     await db.run(
-      `UPDATE UserProfile SET name=?, age=?, gender=?, heightCm=?, weightKg=?, fitnessLevel=?, primaryGoal=?, daysPerWeek=?, sessionMinutes=?, dietaryPref=?, allergies=?, foodLikes=?, dailyBudget=?, updatedAt=? WHERE userId=?`
+      `UPDATE UserProfile SET name=?, age=?, gender=?, heightCm=?, weightKg=?, fitnessLevel=?, primaryGoal=?, daysPerWeek=?, sessionMinutes=?, preferences=?, dietaryPref=COALESCE(?, dietaryPref), allergies=COALESCE(?, allergies), foodLikes=COALESCE(?, foodLikes), dailyBudget=?, updatedAt=? WHERE userId=?`
     ,
       data.name,
       data.age,
       data.gender,
       data.heightCm,
       data.weightKg,
-      data.fitnessLevel,
+      level,
       data.primaryGoal,
       data.daysPerWeek,
       data.sessionMinutes,
-      data.dietaryPref,
-      data.allergies.join(","),
-      data.foodLikes.join(","),
+      preferencesJson,
+      data.dietaryPref ?? null,
+      data.allergies?.join(",") ?? null,
+      data.foodLikes?.join(",") ?? null,
       data.dailyBudget,
       ts,
       userId
     );
   } else {
     await db.run(
-      `INSERT INTO UserProfile (id, userId, name, age, gender, heightCm, weightKg, fitnessLevel, primaryGoal, daysPerWeek, sessionMinutes, dietaryPref, allergies, foodLikes, dailyBudget, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO UserProfile (id, userId, name, age, gender, heightCm, weightKg, fitnessLevel, primaryGoal, daysPerWeek, sessionMinutes, preferences, dietaryPref, allergies, foodLikes, dailyBudget, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ,
       uuidv4(),
       userId,
@@ -92,13 +113,14 @@ userRouter.put("/profile", async (req: AuthedRequest, res) => {
       data.gender,
       data.heightCm,
       data.weightKg,
-      data.fitnessLevel,
+      level,
       data.primaryGoal,
       data.daysPerWeek,
       data.sessionMinutes,
-      data.dietaryPref,
-      data.allergies.join(","),
-      data.foodLikes.join(","),
+      preferencesJson,
+      data.dietaryPref ?? "",
+      data.allergies?.join(",") ?? "",
+      data.foodLikes?.join(",") ?? "",
       data.dailyBudget,
       ts,
       ts
@@ -114,6 +136,8 @@ userRouter.put("/profile", async (req: AuthedRequest, res) => {
     gender: data.gender,
     daysPerWeek: data.daysPerWeek,
     primaryGoal: data.primaryGoal,
+    activity: preferences?.activity,
+    targetWeightKg: preferences?.targetWeightKg,
   });
 
   const existingNutrition = await db.get<{ id: string }>(`SELECT id FROM NutritionProfile WHERE userId = ?`, userId);
@@ -128,6 +152,6 @@ userRouter.put("/profile", async (req: AuthedRequest, res) => {
     , uuidv4(), userId, targets.calorieTarget, targets.proteinTargetG, targets.carbTargetG, targets.fatTargetG, ts);
   }
 
-  const profile = await db.get(`SELECT * FROM UserProfile WHERE userId = ?`, userId);
-  return res.json({ profile, nutritionTargets: targets });
+  const profile = await db.get<any>(`SELECT * FROM UserProfile WHERE userId = ?`, userId);
+  return res.json({ profile: { ...profile, preferences: preferences ?? null, dietaryPref: profile?.dietaryPref || null }, nutritionTargets: targets });
 });

@@ -17,6 +17,7 @@
     if (!client) throw new Error("FACHS API client is not ready. Refresh the page and try again.");
     const method = (opts.method || "GET").toUpperCase();
     if (method === "GET") return client.get(path);
+    if (method === "PUT") return client.put(path, opts.body);
     if (method === "POST") return client.post(path, opts.body || {}, { timeoutMs: opts.timeoutMs });
     if (method === "DELETE") return client.del(path);
     throw new Error("Unsupported request method.");
@@ -317,6 +318,46 @@
   function nutritionKey() {
     return [window.AuthState?.status, window.AuthState?.generation, localDate()].join(":");
   }
+  let foodDialog;
+  function hasFoodPreferences(profile) {
+    return !!(profile?.dietaryPref && profile?.meals);
+  }
+  function resetFoodProfile() {
+    profileKey = undefined;
+    state.profile = state.nutritionTargets = state.dailyTotals = null;
+    $("edit-food-preferences").hidden = true;
+    $("food-nearby-results").replaceChildren();
+    $("food-daily-balance").replaceChildren();
+  }
+  window.addEventListener("fachs:profile-updated", resetFoodProfile);
+  window.addEventListener("fitos:authenticated", resetFoodProfile);
+  async function ensureFoodPreferences(edit = false) {
+    const key = nutritionKey();
+    const isCurrent = () => key === nutritionKey() && window.AuthState?.status === "AUTHENTICATED";
+    const profile = (profileKey === key && state.profile) || await api("/user/profile");
+    if (!isCurrent()) return false;
+    if (!edit && hasFoodPreferences(profile)) return true;
+    if (foodDialog) return false;
+    foodDialog = window.FachsSetup.food(profile, data => {
+      if (!isCurrent()) throw new Error("Sign in again to save preferences.");
+      return api("/user/food-preferences", { method:"PUT", body:data });
+    });
+    try {
+      const saved = await foodDialog;
+      if (!saved || !isCurrent()) return false;
+      if (profileKey === key) {
+        state.profile = { ...profile, ...saved };
+        $("edit-food-preferences").hidden = false;
+        $("food-nearby-results").replaceChildren();
+        setStatus("food-nearby-status", "Food preferences saved.");
+        if (state.dailyTotals) renderDailyBalance(state.dailyTotals);
+      }
+      return true;
+    } finally { foodDialog = null; }
+  }
+  window.ensureFoodPreferences = ensureFoodPreferences;
+  $("edit-food-preferences").onclick = () => ensureFoodPreferences(true).catch(e => setStatus("food-nearby-status", e.message, true));
+
   async function loadNutritionProfile() {
     if ($("screen-diet") && window.AuthState?.status !== "AUTHENTICATED") return;
     const key = nutritionKey();
@@ -337,6 +378,7 @@
       }
       if (key !== nutritionKey()) return;
       state.profile = profile.profile || profile;
+      $("edit-food-preferences").hidden = !hasFoodPreferences(state.profile);
       state.nutritionTargets = targets;
       renderNutritionGuidance();
       try { await loadLogs(); } catch { /* diary can be opened and retried independently */ }
@@ -533,13 +575,23 @@
     const proteinLeft=num(targets.proteinTargetG)===null?null:Math.max(0,targets.proteinTargetG-(num(summary.proteinG)??0));
     const caloriesLeft=num(targets.calorieTarget)===null?null:targets.calorieTarget-(num(summary.caloriesKcal)??0);
     const diet=String(profile.dietaryPref||"").toLowerCase();
-    const proteinFoods=/vegan/.test(diet)?"tofu, soya chunks, dal, chickpeas or beans":/vegetarian/.test(diet)?"paneer, tofu, soya chunks, dal, chickpeas or curd":"eggs, dairy, tofu, dal, beans, fish or lean meat";
+    const proteinFoods = profile.allergies?.length || diet === "jain" ? "" :
+      ({vegan:"tofu, soya chunks or dal", vegetarian:"paneer, tofu, dal or curd",eggetarian:"eggs, dal or paneer",non_vegetarian:"eggs, tofu, dal or fish"})[diet];
     let next=goal==="fat_loss"?"For your weight-loss goal, a filling next meal can centre on protein and fibre, with portions that fit your remaining energy target.":goal==="muscle_gain"?"For your muscle-gain goal, pair a protein source with a useful carbohydrate source in your next meal.":goal==="body_recomposition"?"For body recomposition, keep protein consistent and build the next meal around protein, vegetables and a suitable carbohydrate portion.":"Build your next meal around a protein source, vegetables or fruit, and carbohydrates or fats that suit your day.";
-    if(proteinLeft!==null&&proteinLeft>0) next+=" Based on your log, about "+proteinLeft.toFixed(0)+" g protein remains; options include "+proteinFoods+".";
+    if(proteinLeft!==null&&proteinLeft>0) {
+      next+=" Based on your log, about "+proteinLeft.toFixed(0)+" g protein remains.";
+      if (proteinFoods) next+=" Options include "+proteinFoods+".";
+      if (profile.meals) next+=" Your daily estimate averages "+Math.round(targets.proteinTargetG/profile.meals)+" g per meal across "+(profile.meals===5?"5+":profile.meals)+" meals.";
+    }
     if(caloriesLeft!==null&&caloriesLeft<0) next+=" Your logged calories are currently about "+Math.abs(caloriesLeft).toFixed(0)+" kcal above the estimate. This is context, not a reason to skip meals or compensate; just make your next choice balanced and comfortable.";
     else if(caloriesLeft!==null) next+=" About "+caloriesLeft.toFixed(0)+" kcal remains against your estimated daily target.";
-    host.innerHTML='<h3>Your daily balance</h3><p class="food-data-note">Goal: <strong>'+esc(goalLabels[goal]||goalLabels.general_fitness)+'</strong>. Targets are estimates based on your saved profile.</p>'+progress+'<div class="food-next-step"><strong>What to eat next</strong><p>'+esc(next)+'</p></div><p class="food-data-note">You are always free to choose what you eat. Health scores and macro targets are guidance only. FACHS shows the trade-offs and suggests ways to balance your overall intake, it does not block food choices.</p>';
+    const suggestion = hasFoodPreferences(profile) ? '<strong>What to eat next</strong><p>'+esc(next)+'</p>' :
+      '<button type="button" class="btn btn-outline" id="suggest-next-food">Suggest my next meal</button><p role="status" id="suggest-next-status"></p>';
+    host.innerHTML='<h3>Your daily balance</h3><p class="food-data-note">Goal: <strong>'+esc(goalLabels[goal]||goalLabels.general_fitness)+'</strong>. Targets are estimates based on your saved profile.</p>'+progress+'<div class="food-next-step">'+suggestion+'</div><p class="food-data-note">You are always free to choose what you eat. Health scores and macro targets are guidance only. FACHS shows the trade-offs and suggests ways to balance your overall intake, it does not block food choices.</p>';
   }
+  root.addEventListener("click", e => {
+    if (e.target.closest("#suggest-next-food")) void ensureFoodPreferences().catch(err => setStatus("suggest-next-status",err.message,true));
+  });
   async function loadLogs() {
     const key = nutritionKey();
     const result = await api("/nutrition/logs?date=" + localDate() + "&tzOffset=" + new Date().getTimezoneOffset());
@@ -671,6 +723,7 @@
   $("food-nearby-location").addEventListener("click", async () => {
     setStatus("food-nearby-status", "Waiting for your location permission…");
     try {
+      if (!await ensureFoodPreferences()) return setStatus("food-nearby-status", "Search cancelled.");
       const { latitude, longitude, label } = await deviceLocation();
       await nearbyWithCoords(latitude, longitude, label);
     } catch (error) { setStatus("food-nearby-status", error.message, true); }
@@ -683,6 +736,7 @@
     if (submit) { submit.disabled = true; submit.textContent = "Locating…"; }
     setStatus("food-nearby-status", "Finding nearby food options…");
     try {
+      if (!await ensureFoodPreferences()) return setStatus("food-nearby-status", "Search cancelled.");
       const { latitude, longitude, label } = await lookupPlace(query);
       await nearbyWithCoords(latitude, longitude, label);
     } catch (error) {
@@ -804,6 +858,10 @@
       status.textContent = "Finding your location…";
       origin = null;
       try {
+        if (!await ensureFoodPreferences() || !current()) {
+          if (current()) status.textContent = "Search cancelled. Tap a location option to try again.";
+          return;
+        }
         const point = await locate();
         if (!current()) return;
         origin = point;
@@ -828,7 +886,7 @@
       } catch (error) {
         if (!current()) return;
         status.textContent = !origin ? (error.message || "Location unavailable. Enter an area below.") :
-          error.status === 409 ? "Set your dietary preference in Profile first." : "Menus are unavailable right now. Try again in a moment.";
+          error.status === 409 ? "Choose your food preferences to continue." : "Menus are unavailable right now. Try again in a moment.";
         if (!origin) showArea(true);
       }
     }
