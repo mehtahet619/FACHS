@@ -3,6 +3,7 @@ import '../api/api_client.dart';
 import '../posthog/posthog.dart';
 import '../theme/app_theme.dart';
 import 'home_shell.dart';
+import 'onboarding_screen.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -52,7 +53,10 @@ class _AuthScreenState extends State<AuthScreen> {
       );
       if (_verifyStep) { sessionStorageClear(); }
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeShell()));
+      final next = data["user"]?["profileComplete"] == false
+          ? OnboardingScreen(name: data["user"]?["name"] ?? _nameCtrl.text)
+          : const HomeShell();
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => next));
     } on ApiException catch (e) {
       if (e.status == 403) setState(() { _isRegister = true; _verifyStep = true; _error = e.message; });
       else setState(() => _error = e.message);

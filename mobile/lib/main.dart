@@ -57,7 +57,9 @@ class _BootScreenState extends State<BootScreen> {
         return;
       }
       PosthogAppLogger.info('authenticated_session_restored');
-      _goTo(const HomeShell());
+      _goTo(session["user"]?["profileComplete"] == false
+          ? OnboardingScreen(name: session["user"]?["name"] ?? "")
+          : const HomeShell());
     } on ApiException {
       await ApiClient.instance.clearTokens();
       PosthogAppLogger.warn('session_restore_request_failed');

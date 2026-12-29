@@ -13,6 +13,8 @@ export interface ExerciseRecommendationInput {
   targetMuscles: string[];
   sessionDurationMinutes: number;
   requestedCount?: number;
+  allow?: (row: CsvExercise) => boolean;
+  rank?: (row: CsvExercise) => number;
   excludedExerciseNames?: Iterable<string>;
   /** Movement families already represented by an exercise selected for this workout. */
   excludedExerciseFamilyKeys?: Iterable<string>;
@@ -128,7 +130,7 @@ export function exerciseCountForDuration(minutes: number): number {
   return 6;
 }
 
-type Candidate = { row: CsvExercise; matchingMuscles: string[]; targetKeys: Set<string>; familyKey: string };
+type Candidate = { preference: number; row: CsvExercise; matchingMuscles: string[]; targetKeys: Set<string>; familyKey: string };
 
 function selectWithCoverage(
   candidates: Candidate[],
@@ -164,6 +166,7 @@ function selectWithCoverage(
       const leftTargets = newTargetCoverage(left);
       const rightTargets = newTargetCoverage(right);
       if (leftTargets !== rightTargets) return rightTargets - leftTargets;
+      if (left.preference !== right.preference) return right.preference - left.preference;
       const leftNewMachine = usedMachines.has(normalizeExerciseValue(left.row.machine)) ? 0 : 1;
       const rightNewMachine = usedMachines.has(normalizeExerciseValue(right.row.machine)) ? 0 : 1;
       if (leftNewMachine !== rightNewMachine) return rightNewMachine - leftNewMachine;
@@ -338,7 +341,7 @@ export class CsvExerciseRecommendationService implements ExerciseRecommendationS
       const matchingMuscles = input.targetMuscles.filter((target) =>
         muscleCategoryMatchesTarget(target, row.muscleCategories[0] ?? row.muscle),
       );
-      if (matchingMuscles.length === 0) continue;
+      if (matchingMuscles.length === 0 || (input.allow && !input.allow(row))) continue;
       if (input.equipmentMode !== "FULL_GYM" && !availableEquipment.has(normalizeExerciseValue(row.machine))) continue;
 
       const exerciseKey = normalizeExerciseValue(row.exercise);
@@ -346,6 +349,7 @@ export class CsvExerciseRecommendationService implements ExerciseRecommendationS
       if (excludedExerciseFamilyKeys.has(normalizeExerciseValue(exerciseFamilyKey(row.exercise)))) continue;
       if (!uniqueCandidates.has(exerciseKey)) uniqueCandidates.set(exerciseKey, {
         row,
+        preference: input.rank?.(row) ?? 0,
         matchingMuscles,
         targetKeys,
         familyKey: exerciseFamilyKey(row.exercise),

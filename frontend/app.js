@@ -95,9 +95,6 @@ function renderScanResult(area, result, onResult) {
 
 /* ---------------- Global state ---------------- */
 const State = {
-  equipmentList: [],
-  equipmentLoaded: false,
-  selectedEquipment: new Set(),
   isRegisterMode: false,
 };
 let workoutExerciseCatalogPromise;
@@ -213,6 +210,9 @@ function navigate(path, replace = false) {
   void routeCurrent();
 }
 function clearProtectedContent() {
+  window.FachsSetup?.close();
+  window.dispatchEvent(new CustomEvent("fachs:profile-updated"));
+  $("profile-deck").replaceChildren();
   clearWorkoutSession();
   ["today-content", "diet-content", "gym-content", "gym-scan-content", "friends-content"].forEach((id) => { const el = $(id); if (el) el.replaceChildren(); });
   $("main-app").hidden = true; $("main-app").style.display = "none";
@@ -386,14 +386,8 @@ async function routeCurrent() {
   $("main-app").style.display = "flex"; $("bottom-nav").style.display = "flex";
   if (path === "/profile" || path === "/settings") {
     const needsProfile = AuthState.profileComplete === false;
-    $("onboarding-title").textContent = needsProfile ? "Set up your plan" : "Your profile";
-    $("onboarding-account").textContent = AuthState.user?.email ? `Signed in as ${AuthState.user.email}.` : "";
-    banner($("onboarding-banner"), "info", needsProfile
-      ? "Complete your profile to personalize workouts and nutrition."
-      : "Your saved details are protected. Select Edit profile only when you want to change them.");
-    showScreen("screen-onboarding"); $("main-app").style.display = "none"; $("bottom-nav").style.display = "none";
-    await loadProfileForScreen({ editable: needsProfile });
-    void loadEquipmentChips();
+    showScreen("screen-onboarding");
+    await loadProfileForScreen(needsProfile);
     return;
   }
   if (path === "/history") { showHistory(); return; }
@@ -413,28 +407,13 @@ function updateAuthMode() {
   $("login-otp-link").hidden = register;
 }
 
-const EQUIPMENT_ICONS = {
-  "No Equipment": "",
-  "Dumbbells": "",
-  "Barbell": "",
-  "Bench": "",
-  "Pull-up Bar": "",
-  "Resistance Bands": "",
-  "Cable Machine": "",
-  "Squat Rack": "",
-  "Treadmill": "",
-  "Exercise Bike": "",
-  "Smith Machine": "",
-  "Leg Press": "",
-  "Lat Pulldown": "",
-};
-
 /* ---------------- Helpers ---------------- */
 function $(id) { return document.getElementById(id); }
 function banner(el, type, msg) {
   el.innerHTML = msg ? `<div class="banner banner-${type}">${msg}</div>` : "";
 }
 function showScreen(id) {
+  window.FachsSetup?.close();
   if (id !== "screen-workout" && $("screen-workout").classList.contains("active")) leaveWorkoutView();
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
   const screen = $(id);
@@ -676,170 +655,38 @@ $("reset-submit").addEventListener("click", async () => {
 });
 
 /* ---------------- Onboarding / profile screen ---------------- */
-let profileEditMode = false;
-let profileSnapshot = null;
+$("profile-done").onclick = () => navigate("/homepage");
+$("profile-gym").onclick = () => navigate("/equipment");
 
-function setProfileEditMode(editable) {
-  profileEditMode = editable;
-  const card = $("screen-onboarding")?.querySelector(".card");
-  card?.querySelectorAll("input, select").forEach((field) => { field.disabled = !editable; });
-  $("onboarding-edit")?.toggleAttribute("hidden", editable);
-  $("onboarding-submit")?.toggleAttribute("hidden", !editable);
-  $("onboarding-cancel")?.toggleAttribute("hidden", !editable || AuthState.profileComplete === false);
-  $("onboarding-submit").textContent = AuthState.profileComplete === false ? "Save & continue" : "Save changes";
-}
-
-function fillProfileForm(profile) {
-  const values = {
-    "ob-name": profile.name,
-    "ob-age": profile.age,
-    "ob-gender": profile.gender,
-    "ob-height": profile.heightCm,
-    "ob-weight": profile.weightKg,
-    "ob-level": profile.fitnessLevel,
-    "ob-goal": profile.primaryGoal,
-    "ob-days": profile.daysPerWeek,
-    "ob-session-minutes": profile.sessionMinutes || 60,
-    "ob-diet": profile.dietaryPref,
-    "ob-budget": profile.dailyBudget,
-    "ob-allergies": Array.isArray(profile.allergies) ? profile.allergies.join(", ") : (profile.allergies || ""),
-  };
-  Object.entries(values).forEach(([id, value]) => {
-    const field = $(id);
-    if (field && value !== null && value !== undefined) field.value = String(value);
-  });
-}
-
-async function loadProfileForScreen({ editable = false } = {}) {
-  setProfileEditMode(editable);
+async function loadProfileForScreen(signup) {
+  const host = $("profile-deck");
+  const account = AuthState.generation;
+  const active = () => AuthState.status === "AUTHENTICATED" && account === AuthState.generation &&
+    $("screen-onboarding").classList.contains("active");
+  $("profile-done").hidden = $("profile-links").hidden = signup;
+  host.textContent = "Loading your profile…";
   try {
-    const profile = await Api.get("/user/profile");
-    profileSnapshot = { ...profile };
-    fillProfileForm(profile);
-    setProfileEditMode(editable);
-  } catch (error) {
-    if (error?.status === 404 || AuthState.profileComplete === false) {
-      profileSnapshot = null;
-      if (AuthState.user?.name) $("ob-name").value = AuthState.user.name;
-      setProfileEditMode(true);
-      return;
-    }
-    banner($("onboarding-banner"), "error", error.message || "Could not load your saved profile. Please retry.");
-    setProfileEditMode(false);
-  }
-}
-
-$("onboarding-edit")?.addEventListener("click", () => setProfileEditMode(true));
-$("onboarding-cancel")?.addEventListener("click", () => {
-  if (profileSnapshot) fillProfileForm(profileSnapshot);
-  setProfileEditMode(false);
-  banner($("onboarding-banner"), "info", "Changes discarded. Your saved profile is unchanged.");
-});
-
-async function loadEquipmentChips() {
-  const container = $("equipment-chips");
-  if (!container) return;
-  container.textContent = "Loading equipment...";
-  let equipment;
-  let savedEquipment;
-  try {
-    [equipment, savedEquipment] = await Promise.all([
-      Api.get("/equipment"),
-      Api.get("/equipment/user/equipment"),
-    ]);
-    State.equipmentLoaded = true;
-  } catch (error) {
-    State.equipmentLoaded = false;
-    container.replaceChildren();
-    const message = document.createElement("p");
-    message.className = "card-sub";
-    message.textContent = "Could not load equipment. You can retry or continue without selecting equipment.";
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "btn btn-outline";
-    retry.textContent = "Retry loading equipment";
-    retry.addEventListener("click", () => { void loadEquipmentChips(); });
-    container.append(message, retry);
-    banner($("onboarding-banner"), "error", error.message || "Could not load equipment.");
-    return;
-  }
-  State.equipmentList = (Array.isArray(equipment) ? equipment : []).filter((eq) => eq.name !== "No Equipment");
-  State.selectedEquipment = new Set((Array.isArray(savedEquipment) ? savedEquipment : [])
-    .map((eq) => eq.name)
-    .filter((name) => name !== "No Equipment"));
-  container.replaceChildren();
-  State.equipmentList.forEach((eq) => {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = `chip${State.selectedEquipment.has(eq.name) ? " active" : ""}`;
-    chip.dataset.equipmentName = eq.name;
-    chip.textContent = `${EQUIPMENT_ICONS[eq.name] || ""} ${eq.name}`;
-    chip.addEventListener("click", () => {
-      if (State.selectedEquipment.has(eq.name)) {
-        State.selectedEquipment.delete(eq.name);
-        chip.classList.remove("active");
-      } else {
-        State.selectedEquipment.add(eq.name);
-        chip.classList.add("active");
-      }
+    const existing = signup ? { name: AuthState.user?.name } : await Api.get("/user/profile");
+    if (!active()) return;
+    const show = (profile, initial) => window.FachsSetup.mount(host, profile, initial, async payload => {
+      if (!active()) return;
+      const saved = await workoutChange(Api.put("/user/profile", payload));
+      if (account !== AuthState.generation || AuthState.status !== "AUTHENTICATED") return;
+      if (!saved?.profile?.preferences) throw new Error("The new profile couldn’t be confirmed. Please retry shortly.");
+      AuthState.profileComplete = true;
+      if (AuthState.user) { AuthState.user.profileComplete = true; AuthState.user.name = payload.name; }
+      window.dispatchEvent(new CustomEvent("fachs:profile-updated"));
+      if (!active()) return;
+      if (initial) { enterMainApp(); return; }
+      show(saved.profile, false);
     });
-    container.appendChild(chip);
-  });
-}
-
-function activateEquipmentChips(names) {
-  names.forEach((name) => State.selectedEquipment.add(name));
-  document.querySelectorAll("#equipment-chips .chip").forEach((chip) => {
-    if (names.includes(chip.dataset.equipmentName)) chip.classList.add("active");
-  });
-}
-
-$("onboarding-scan-btn").addEventListener("click", () => {
-  startEquipmentScan("onboarding-scan-area", (detectedNames) => {
-    activateEquipmentChips(detectedNames);
-    $("onboarding-scan-area").innerHTML = `<div class="banner banner-success">Added ${detectedNames.join(", ")} to your selection below.</div>`;
-  });
-});
-
-$("onboarding-submit").addEventListener("click", async () => {
-  if (!profileEditMode) return;
-  const bannerEl = $("onboarding-banner");
-  banner(bannerEl, "info", "");
-  const payload = {
-    name: $("ob-name").value.trim(),
-    age: Number($("ob-age").value),
-    gender: $("ob-gender").value,
-    heightCm: Number($("ob-height").value),
-    weightKg: Number($("ob-weight").value),
-    fitnessLevel: $("ob-level").value,
-    primaryGoal: $("ob-goal").value,
-    daysPerWeek: Number($("ob-days").value),
-    sessionMinutes: Number($("ob-session-minutes").value || 60),
-    dietaryPref: $("ob-diet").value,
-    allergies: $("ob-allergies").value.split(",").map((s) => s.trim()).filter(Boolean),
-    foodLikes: [],
-    dailyBudget: Number($("ob-budget").value || 0),
-  };
-  if (!payload.name || !payload.age || !payload.heightCm || !payload.weightKg || !payload.daysPerWeek) {
-    banner(bannerEl, "error", "Please fill in all fields.");
-    return;
+    show(existing, signup);
+  } catch {
+    if (!active()) return;
+    host.innerHTML = '<p>We couldn’t load your profile.</p><button class="fp-primary">Try again</button>';
+    host.querySelector("button").onclick = () => loadProfileForScreen(signup);
   }
-  const completingSetup = AuthState.profileComplete === false;
-  try {
-    await workoutChange(Api.put("/user/profile", payload));
-    if (State.equipmentLoaded) {
-      await workoutChange(Api.post("/equipment/user/equipment", { equipmentNames: Array.from(State.selectedEquipment) }));
-    }
-    profileSnapshot = { ...payload };
-    AuthState.profileComplete = true;
-    if (AuthState.user) { AuthState.user.profileComplete = true; AuthState.user.name = payload.name; }
-    setProfileEditMode(false);
-    banner(bannerEl, "success", "Profile saved successfully.");
-    if (completingSetup) enterMainApp(); 
-  } catch (e) {
-    banner(bannerEl, "error", e.message || "Could not save profile.");
-  }
-});
+}
 
 /* ---------------- Main app / tab nav ---------------- */
 function enterMainApp() {
@@ -1504,6 +1351,7 @@ function leaveWorkoutView() {
 }
 
 function resetWorkoutView() {
+  document.querySelector(".fp-profile-link")?.remove();
   ++workoutLoadGeneration;
   if (workoutCache) workoutCache.ready = false;
   workoutGymCheckedIn = false;
@@ -1605,11 +1453,18 @@ async function loadWorkout({ justFinished = false, duration = "", reuse = false 
         if (currentWorkoutView(generation)) showWorkoutEquipment(result.profile);
         return result;
       });
-    // Profile data only affects the optional cardio card. Never repaint the
+    // The API reads saved preferences directly. Never repaint the
     // exercise form or restart its timer when a slow profile request finishes.
     void workoutRead("/user/profile").then(profile => {
       if (generation !== workoutLoadGeneration || currentWorkoutCache() !== cache) return;
       workoutProfile = profile;
+      if (profile?.preferences === null && $("workout-duration-minutes")) {
+        const link = document.createElement("button");
+        link.className = "fp-profile-link";
+        link.textContent = "Personalise my workouts and movement limits";
+        link.onclick = () => navigate("/profile");
+        $("workout-scan-area").after(link);
+      }
       renderWorkoutCardio();
     }).catch(() => { /* The session remains usable without guidance. */ });
 
@@ -1659,8 +1514,10 @@ async function loadWorkout({ justFinished = false, duration = "", reuse = false 
 async function buildTodaysWorkout(request, plan) {
   const generation = workoutLoadGeneration;
   if (!currentWorkoutView(generation) || !workoutGymCheckedIn) return;
+  const checkIn = await window.FachsSetup.checkIn();
+  if (!checkIn || !currentWorkoutView(generation)) throw Object.assign(new Error(), { cancelled: true });
   try {
-    const generated = await workoutChange(Api.post("/workouts/generate", request, { timeoutMs: 30000 }), { updatesSession: true });
+    const generated = await workoutChange(Api.post("/workouts/generate", { ...request, checkIn }, { timeoutMs: 30000 }), { updatesSession: true });
     if (currentWorkoutView(generation)) renderGeneratedWorkout(generated, plan);
   } catch (error) {
     if (!currentWorkoutView(generation)) return;
@@ -1742,8 +1599,8 @@ async function renderLegacyWorkoutRefresh(workout, plan, attendance, duration) {
     } catch (error) {
       button.textContent = "Build workout for this plan";
       if (!workoutGymCheckedIn) return showWorkoutCheckIn(feedback);
-      feedback.className = "banner banner-error";
-      feedback.textContent = error.message || "Could not build today's workout.";
+      feedback.className = error.cancelled ? "" : "banner banner-error";
+      feedback.textContent = error.cancelled ? "" : error.message || "Could not build today's workout.";
       button.disabled = false;
     }
   });
@@ -2072,8 +1929,8 @@ async function enableWorkoutBuilder(plan, attendance, equipment) {
       muscleButtons.forEach((button) => { button.disabled = false; });
       buildButton.textContent = "Build today's workout";
       if (!workoutGymCheckedIn) return showWorkoutCheckIn(feedback);
-      feedback.className = "banner banner-error";
-      feedback.textContent = error.message || "Could not build today's workout.";
+      feedback.className = error.cancelled ? "" : "banner banner-error";
+      feedback.textContent = error.cancelled ? "" : error.message || "Could not build today's workout.";
       buildButton.disabled = false;
       if (error?.status === 429 || error?.code === "DAILY_WORKOUT_LIMIT_REACHED") {
         feedback.textContent = "You've completed today's workout. Please come back tomorrow.";
@@ -2391,6 +2248,12 @@ function getGoalAwareCardioMinutes(profile = workoutProfile || {}) {
     if (availableMinutes <= 30) minutes = Math.min(minutes, 10);
     else if (availableMinutes <= 45) minutes = Math.min(minutes, 15);
   }
+  const pref = profile.preferences;
+  // Once a weight target has been reached, use the shorter optional add-on.
+  if (goal === "fat_loss" && pref?.targetWeightKg && Number(profile.weightKg) <= pref.targetWeightKg) {
+    minutes = Math.min(12, minutes);
+  }
+  if (pref?.activity === "very_active" || pref?.challenge === "easy" || currentWorkoutCache()?.session?.lighterSession) minutes = Math.min(10, minutes);
   return minutes;
 }
 
@@ -2502,6 +2365,8 @@ function startWorkoutCountdown(workout) {
 function renderWorkoutCardio() {
   const el = $("workout-content");
   const before = el.querySelector(".workout-plan-line, .workout-session-card");
+  const prefs = workoutProfile?.preferences;
+  if ((prefs?.equipment?.length && !prefs.equipment.includes("machines")) || prefs?.protect?.length || prefs?.restrictions?.length || prefs?.avoid?.some(v => ["jumping","running"].includes(v))) return;
   if (!before || !workoutProfile || el.querySelector(".workout-cardio-guidance, #workout-preview-attendance")) return;
   before.insertAdjacentHTML("beforebegin", workoutGoalCardMarkup(workoutProfile.primaryGoal, workoutProfile.daysPerWeek));
   const button = $("start-goal-cardio");
@@ -2683,6 +2548,8 @@ function renderWorkout(workout, plan, typedDuration = "") {
     <section class="workout-session-card">
       <div class="workout-session-top"><span class="workout-eyebrow">TODAY'S SESSION</span><span>${completedWorkout ? "COMPLETE" : "IN PROGRESS"}</span></div>
       <h2>${workoutName}</h2>
+      ${workout.lighterSession ? '<p class="card-sub">Lighter session selected. Keep the effort comfortable.</p>' : ""}
+      ${workout.limitedByPreferences ? '<p class="card-sub">Fewer movements fit today’s equipment and limits, so we kept this workout shorter.</p>' : ""}
       <div class="workout-session-meta">${duration} min <span>·</span> ${progress.length} exercises <span>·</span> ${loggedSets}/${totalSets} sets</div>
       <div class="workout-progress-track" role="progressbar" aria-label="Workout set progress" aria-valuemin="0" aria-valuemax="${totalSets}" aria-valuenow="${loggedSets}"><span style="width:${progressPercent}%"></span></div>
     </section>
@@ -2740,8 +2607,8 @@ function renderWorkout(workout, plan, typedDuration = "") {
           renderWorkout(workout, plan);
           return showWorkoutCheckIn($("workout-preview-attendance"));
         }
-        feedback.className = "banner banner-error";
-        feedback.textContent = error.message || "Could not update the workout duration.";
+        feedback.className = error.cancelled ? "" : "banner banner-error";
+        feedback.textContent = error.cancelled ? "" : error.message || "Could not update the workout duration.";
         changeDurationButton.disabled = false;
         changeDurationButton.textContent = "Update workout duration";
       }
@@ -3133,6 +3000,7 @@ async function loadDiet() {
 }
 
 async function findHealthyFood() {
+  if (!await window.ensureFoodPreferences()) return;
   const el = $("diet-content");
   el.innerHTML = healthyFinderLoaderMarkup();
   const stop = startHealthyFinderLoader();

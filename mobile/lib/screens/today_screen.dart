@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../api/api_client.dart';
 import '../theme/app_theme.dart';
+import 'onboarding_screen.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({super.key});
@@ -70,7 +71,19 @@ class _TodayScreenState extends State<TodayScreen> {
           Text(firstName.isEmpty ? "Today" : "Hi, $firstName", style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 4),
           Text("Your day at a glance.", style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 18),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.tune),
+              label: const Text("Personalise workouts"),
+              onPressed: () async {
+                final changed = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(builder: (_) => OnboardingScreen(profile: _profile)),
+                );
+                if (mounted && changed == true) await _load();
+              },
+            ),
+          ),
           AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

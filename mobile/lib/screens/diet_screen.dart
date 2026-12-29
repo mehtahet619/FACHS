@@ -4,6 +4,7 @@ import '../api/api_client.dart';
 import '../posthog/posthog.dart';
 import '../theme/app_theme.dart';
 import '../widgets/bottle_shooting_game.dart';
+import 'training_choices.dart';
 
 class DietScreen extends StatefulWidget {
   const DietScreen({super.key});
@@ -38,7 +39,7 @@ class _DietScreenState extends State<DietScreen> {
       final n = await ApiClient.instance.get("/nutrition/today");
       setState(() {
         _nutrition = n;
-        _needsGenerate = false;
+        _needsGenerate = n == null;
         _loading = false;
       });
     } on ApiException catch (e) {
@@ -51,17 +52,38 @@ class _DietScreenState extends State<DietScreen> {
     }
   }
 
-  Future<void> _generate() async {
+  Future<void> _generate({bool edit = false}) async {
+    if (_generating) return;
     setState(() {
       _generating = true;
-      _showBottleGame = true;
+      _error = null;
     });
     try {
-      await ApiClient.instance.post("/nutrition/generate", {});
+      if (!await foodChoices(context, edit: edit) || !mounted) return;
+      setState(() {
+        _nutrition = null;
+        _needsGenerate = true;
+      });
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+        throw ApiException(0, "Allow location to find nearby meals. Your food preferences are saved.");
+      }
+      if (!mounted) return;
+      setState(() => _showBottleGame = true);
+      final position = await Geolocator.getCurrentPosition();
+      await ApiClient.instance.post("/nutrition/generate", {
+        "latitude": position.latitude,
+        "longitude": position.longitude,
+      });
       capturePostHogEvent('nutrition_plan_generated');
-      await _load();
+      if (mounted) await _load();
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = "Couldn’t get your location or load food. Try again.");
     } finally {
       if (mounted) setState(() {
         _generating = false;
@@ -127,6 +149,11 @@ class _DietScreenState extends State<DietScreen> {
             const SizedBox(height: 10),
             MintButton(label: "Generate today's meal plan", loading: _generating, onPressed: _generate),
           ],
+          if (_nutrition != null || _error != null)
+            TextButton(
+              onPressed: _generating ? null : () => _generate(edit: true),
+              child: const Text("Edit food preferences & rebuild"),
+            ),
           if (_nutrition != null) ...[
             AppCard(
               child: Column(
@@ -136,7 +163,7 @@ class _DietScreenState extends State<DietScreen> {
                   const SizedBox(height: 6),
                   Text("${_nutrition!["totals"]["calories"]} kcal", style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                   Text(
-                    "P ${(_nutrition!["totals"]["proteinG"] as num).round()}g · C ${(_nutrition!["totals"]["carbsG"] as num).round()}g · F ${(_nutrition!["totals"]["fatG"] as num).round()}g",
+                    "P ${(_nutrition!["totals"]["proteinG"] as num).round()}g · C ${((_nutrition!["totals"]["carbsG"] ?? _nutrition!["totals"]["carbG"]) as num).round()}g · F ${(_nutrition!["totals"]["fatG"] as num).round()}g",
                     style: const TextStyle(color: AppColors.muted, fontSize: 12),
                   ),
                 ],
