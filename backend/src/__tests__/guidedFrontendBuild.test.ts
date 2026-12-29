@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Script } from "node:vm";
+import { JSDOM } from "jsdom";
 import { expect, it } from "vitest";
 
 it("packages the guided setup before the authenticated app and keeps profile markup off the homepage", () => {
@@ -21,7 +23,20 @@ it("packages the guided setup before the authenticated app and keeps profile mar
     const loader = read("landing-bootstrap.js");
     const shell = home.match(/app-shell-[a-f0-9]+\.js/)?.[0];
     expect(home).not.toContain("profile-deck");
-    expect(home).toContain("personalize.css");
+    const page = JSDOM.fragment(home);
+    const selector = 'link[rel="stylesheet"][href*="personalize.css"]';
+    expect(page.querySelectorAll(selector)).toHaveLength(0);
+    const setup = Array.from(page.querySelectorAll("script"), script => script.textContent || "")
+      .find(source => source.includes("personalize.css"));
+    expect(setup).toBeDefined();
+    for (const fullApp of [false, true]) {
+      const tags: string[] = [];
+      new Script(setup!).runInNewContext({
+        window: { FACHS_FULL_APP: fullApp },
+        document: { write: (tag: string) => tags.push(tag) },
+      });
+      expect(JSDOM.fragment(tags.join("")).querySelectorAll(selector)).toHaveLength(fullApp ? 1 : 0);
+    }
     expect(shell).toBeDefined();
     expect(read(shell!)).toContain("profile-deck");
     expect(loader).toContain("personalize.js");
