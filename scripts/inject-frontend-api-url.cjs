@@ -169,12 +169,20 @@ const oldEnd = html.indexOf("</body>", oldStart);
 if (oldStart < 0 || oldEnd <= oldStart) throw new Error("FACHS script boundaries changed");
 const oldScripts = html.slice(oldStart + scriptsMarker.length, oldEnd);
 const tags = [...oldScripts.matchAll(/<script src="([^"]+)"([^>]*)><\/script>/g)];
-if (tags.length !== 11 || oldScripts.replace(/<script src="([^"]+)"([^>]*)><\/script>/g, "").trim()) throw new Error("Unexpected FACHS script list");
+if (oldScripts.replace(/<script src="([^"]+)"([^>]*)><\/script>/g, "").trim()) throw new Error("Unexpected FACHS script list");
 const publicNames = new Set(["config.js", "analytics.js", "hourly-active-users.js", "api.js", "pricing-guesses.js"]);
+const appNames = new Set(["gym-intro.js", "personalize.js", "app.js", "gamification.js", "nutrition-guidance.js", "barcode-scanner.js", "food-tracker.js"]);
+const expected = new Set([...publicNames, ...appNames]);
+const scriptNames = tags.map(tag => tag[1].split("?")[0]);
+for (const name of scriptNames) {
+  if (!expected.delete(name)) throw new Error("Unexpected or duplicate FACHS dependency " + name);
+}
+if (expected.size) throw new Error("Missing FACHS dependencies " + [...expected].join(", "));
 const common = tags.filter(tag => publicNames.has(tag[1].split("?")[0]));
 const full = tags.filter(tag => !publicNames.has(tag[1].split("?")[0]));
-if (common.length !== publicNames.size) throw new Error("Missing FACHS public dependency");
 full.sort((a,b) => Number(a[2].includes("defer")) - Number(b[2].includes("defer")));
+const loadOrder = full.map(tag => tag[1].split("?")[0]);
+if (loadOrder.indexOf("personalize.js") > loadOrder.indexOf("app.js")) throw new Error("Load setup before the app");
 // Cache-bust the authenticated application whenever its actual content changes.
 const appVersion = require("node:crypto").createHash("sha256").update(appSource).digest("hex").slice(0,12);
 const fullScripts = full.map(tag => ({
@@ -311,4 +319,7 @@ async function optimizeLandingAssets() {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
-optimizeLandingAssets().catch(error => console.warn("FACHS asset optimization skipped: " + error.message));
+// The offline packaging test exercises the shell and scripts without installing image tools.
+if (process.env.NODE_ENV !== "test") {
+  optimizeLandingAssets().catch(error => console.warn("FACHS asset optimization skipped: " + error.message));
+}
