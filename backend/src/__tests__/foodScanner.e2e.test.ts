@@ -55,7 +55,15 @@ async function openApp(o: Opts = {}) {
   const click = (id: string) => $(id).dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
   return { dom, w, $, waitFor, type, click, getUserMedia, track, unauth, close: () => w.close() };
 }
-const dayLog = async (token: string, tz = 0) => { const d = new Date(); const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; const r = await fetch(`${h.apiBase}/nutrition/logs?date=${date}&tzOffset=${tz}`, { headers: { Authorization: `Bearer ${token}` } }); return r.json() as Promise<any>; };
+// Match the browser's local day even when UTC is still on a different date.
+const dayLog = async (token: string) => {
+  const d = new Date();
+  const date = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  const r = await fetch(`${h.apiBase}/nutrition/logs?date=${date}&tzOffset=${d.getTimezoneOffset()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return r.json() as Promise<any>;
+};
 
 describe("regression: the client object the tracker needs", () => {
   it("api.js exposes window.Api (a top-level const alone does not)", async () => {
@@ -106,8 +114,8 @@ describe("end to end: camera → lookup → confirm → diary", () => {
     app.click("food-camera-start");
     await app.waitFor(() => app.$("food-product-review").innerHTML.includes("Nutella"), "review card");
     app.click("food-confirm-log");
-    await app.waitFor(async () => (await dayLog(user.token)).entries.length === 1 || null, "saved").catch(() => null);
     await app.waitFor(() => /Nutella/.test(app.$("food-log-list").textContent || ""), "log list");
+    expect((await dayLog(user.token)).entries).toHaveLength(1);
     app.close();
   });
 
@@ -162,8 +170,21 @@ describe("end to end: camera → lookup → confirm → diary", () => {
     form.dispatchEvent(new app.w.Event("submit", { bubbles: true, cancelable: true }));
     await app.waitFor(() => app.$("food-review-calories"), "review");
     expect(app.$("food-review-serving").value).toBe("30");
+    let diaryReads = 0;
+    const request = app.w.fetch;
+    app.w.fetch = (url: string, init: RequestInit) => {
+      if (url.includes("/nutrition/logs?")) diaryReads++;
+      return request(url, init);
+    };
     app.click("food-confirm-log");
+    await app.waitFor(() => !app.$("food-view-log").hidden, "open diary");
     await app.waitFor(() => /Protein bar/.test(app.$("food-log-list").textContent || ""), "logged");
+    expect(diaryReads).toBe(1);
+    const firstRow = app.$("food-log-list").firstElementChild;
+    app.dom.window.document.querySelector<HTMLElement>('[data-food-view="scan"]')!.click();
+    app.dom.window.document.querySelector<HTMLElement>('[data-food-view="log"]')!.click();
+    await app.waitFor(() => app.$("food-log-list").firstElementChild !== firstRow, "refresh on explicit return");
+    expect(diaryReads).toBe(2);
     const e = (await dayLog(user.token)).entries[0];
     expect(e).toMatchObject({ foodName: "Protein bar", servingAmount: 30, caloriesKcal: 150, proteinG: 10, carbsG: 12, fatG: 6, source: "manual_label", productCode: null });
     app.close();
