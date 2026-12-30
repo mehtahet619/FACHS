@@ -110,6 +110,41 @@ describe("OpenRouter workout exercise generation", () => {
     expect(new Set(result.map((exercise) => exercise.sourceIndex)).size).toBe(2);
   });
 
+describe("workout provider retry limits", () => {
+  const input = {
+    targetMuscles: ["back"],
+    sessionDurationMinutes: 45,
+    count: 1,
+    equipment: [{ name: "Dumbbells", aliases: [] }],
+  };
+
+  it("does not repeat a rejected Anthropic request before local fallback", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    const send = vi.fn(async () => new Response(null, { status: 400 }));
+    vi.stubGlobal("fetch", send);
+
+    await expect(getAiExerciseFallback(input)).resolves.toEqual([]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[400, 1], [503, 2]])("fails over after the gateway handles HTTP %i", async (status, attempts) => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    const row = { exercise: "Dumbbell Row", machine: "Dumbbells", muscle: "back" };
+    const send = vi.fn(async (url: string) => {
+      if (url === "https://openrouter.ai/api/v1/chat/completions") return new Response(null, { status });
+      return Response.json({ content: [{ type: "text", text: JSON.stringify({ exercises: [row] }) }] });
+    });
+    vi.stubGlobal("fetch", send);
+
+    const result = await getAiExerciseFallback(input);
+    expect(result.map(item => item.exercise)).toEqual([row.exercise]);
+    expect(send).toHaveBeenCalledTimes(attempts + 1);
+    expect(send.mock.calls[attempts][0]).toBe("https://api.anthropic.com/v1/messages");
+  });
+});
+
 describe("uncatalogued exercise AI validation", () => {
   it("uses OpenRouter first and canonicalizes model muscle/equipment values", async () => {
     vi.stubEnv("OPENAI_API_KEY", "");

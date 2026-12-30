@@ -305,8 +305,16 @@ export async function getAiExerciseFallback(input: ExerciseFallbackInput): Promi
         excludedExerciseNames: [...acceptedNames],
         excludedFamilyKeys: [...acceptedFamilies],
       };
+      // The gateway handles transient retries. A failed request has no
+      // candidates to refine, so move on without restarting its retry budget.
+      let raw: string;
       try {
-        const raw = await callProvider(provider, requestInput);
+        raw = await callProvider(provider, requestInput);
+      } catch (error) {
+        console.warn(`[workouts] ${provider.name} attempt ${attempt + 1} failed: ${error instanceof Error ? error.message : String(error)}`);
+        break;
+      }
+      try {
         const candidates = validatedExercises(raw, requestInput);
         let added = 0;
         for (const candidate of candidates) {
@@ -324,7 +332,7 @@ export async function getAiExerciseFallback(input: ExerciseFallbackInput): Promi
         }
         if (added === 0) break;
       } catch (error) {
-        console.warn(`[workouts] ${provider.name} attempt ${attempt + 1} failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.warn(`[workouts] ${provider.name} attempt ${attempt + 1} returned invalid exercises: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
