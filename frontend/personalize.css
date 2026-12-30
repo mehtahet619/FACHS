@@ -85,7 +85,14 @@ dialog.fp-sheet { width:min(94vw,470px); max-height:92dvh; overflow:auto; margin
 .fp-sheet .fp-top { margin:0 0 14px }
 .fp-sheet .fp-input,.fp-sheet .fp-primary { margin-top:20px }
 .fp-equal .fp-tile { flex:1; white-space:nowrap; padding:10px 7px }
-.fp-profile-link { background:transparent; color:var(--ink); border:0; text-decoration:underline; font:inherit; cursor:pointer; margin:0 0 12px }
+.fp-profile-link {
+  background:transparent; color:#156445; border:0; border-radius:6px;
+  padding:6px 8px; margin:0 0 12px; font:inherit; font-size:14px;
+  font-weight:650; line-height:1.4; text-align:left; text-decoration:none; cursor:pointer;
+}
+html[data-theme="dark"] .fp-profile-link { color:#86e3c4 }
+.fp-profile-link:focus-visible { outline:2px solid currentColor; outline-offset:2px }
+@media (hover:hover) { .fp-profile-link:hover { text-decoration:underline; text-underline-offset:3px } }
 @media (max-width:540px) {
   dialog.fp-sheet { margin:auto 0 0; width:100%; max-width:none; border-radius:24px 24px 0 0; padding-bottom:calc(24px + env(safe-area-inset-bottom)) }
   .fp-goals .fp-tile { min-height:94px; font-size:14px; padding:13px }
