@@ -130,6 +130,9 @@ function replaceRequired(source, pattern, replacement) {
 const routeSetup = '<script>window.FACHS_FULL_APP = location.pathname !== "/" || new URLSearchParams(location.search).has("invite"); try { window.FACHS_FULL_APP = window.FACHS_FULL_APP || sessionStorage.getItem("fitos_open_rewards_after_invite") === "1"; } catch { /* Keep the URL-based route decision when storage is unavailable. */ }</script>';
 html = replaceRequired(html, /<link rel="stylesheet" href="styles\.css[^"]*" \/>/, tag => routeSetup + "\n" + tag);
 html = replaceRequired(html, /<link rel="stylesheet" href="food-tracker\.css[^"]*" \/>/, "");
+// Keep the setup stylesheet parser-blocking for app and invite routes only.
+html = replaceRequired(html, /<link rel="stylesheet" href="personalize\.css[^"<>]*" \/>/,
+  tag => `<script>if (window.FACHS_FULL_APP) document.write(${JSON.stringify(tag)});</script>`);
 const conditionalCss = '<script>if (window.FACHS_FULL_APP) { const link=document.createElement("link"); link.rel="stylesheet"; link.href="/food-tracker.css?v=fitos-food-ui-v3"; document.head.append(link); }</script>';
 html = replaceRequired(html, /<script type="application\/ld\+json">/, conditionalCss + '\n<script type="application/ld+json">');
 
