@@ -1461,7 +1461,7 @@ async function loadWorkout({ justFinished = false, duration = "", reuse = false 
       if (profile?.preferences === null && $("workout-duration-minutes")) {
         const link = document.createElement("button");
         link.className = "fp-profile-link";
-        link.textContent = "Personalise my workouts and movement limits";
+        link.textContent = "Workout preferences";
         link.onclick = () => navigate("/profile");
         $("workout-scan-area").after(link);
       }
