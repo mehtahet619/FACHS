@@ -25,6 +25,7 @@ import { logOtpRuntimeDiagnostics } from "./modules/auth/otpRuntimeDiagnostics";
 import { initializeEquipmentVisionProvider } from "./vision/equipmentVisionProvider";
 import { AuthedRequest, readIdentity, requireAuth } from "./common/auth";
 import { db } from "./db/client";
+import { communityRegistrations } from "./communityRegistrations";
 import { renderEquipmentPrometheusMetrics } from "./vision/equipmentMetrics";
 
 const app = express();
@@ -203,6 +204,15 @@ app.get("/metrics", (req, res) => {
   res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
   res.send(`${renderEquipmentPrometheusMetrics()}${renderAiPrometheusMetrics()}`);
+});
+
+const getRegistrations = communityRegistrations(db);
+app.get("/community/registrations", async (_req, res) => {
+  try {
+    return res.json(await getRegistrations());
+  } catch {
+    return res.status(503).json({ error: "Registration count unavailable" });
+  }
 });
 
 app.get("/health", (_req, res) => res.json({ status: "ok" }));
